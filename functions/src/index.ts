@@ -648,7 +648,18 @@ export const updateGlobalSettings = onCall(async (request) => {
       enableFutureSubscriptionsModule: Boolean(payload.enableFutureSubscriptionsModule),
       maintenanceMode: Boolean(payload.maintenanceMode),
       maintenanceMessage: String(payload.maintenanceMessage || '').trim().slice(0, 500),
-      platformVersion: String(payload.platformVersion || '2.4.0').trim().slice(0, 40),
+      platformVersion: String(payload.platformVersion || '2.5.0').trim().slice(0, 40),
+      registrationContactEmail: payload.registrationContactEmail
+        ? String(payload.registrationContactEmail).trim().slice(0, 254)
+        : null,
+      registrationDocumentRules: Array.isArray(payload.registrationDocumentRules)
+        ? payload.registrationDocumentRules.slice(0, 50)
+        : [],
+      defaultRetakeRule: ['keep_best', 'replace_with_retake', 'cap_at_pass'].includes(
+        String(payload.defaultRetakeRule)
+      )
+        ? payload.defaultRetakeRule
+        : 'keep_best',
       updatedByUid: auth.uid,
       updatedAt: FieldValue.serverTimestamp(),
     },
@@ -684,3 +695,127 @@ export const logAdminLoginAudit = onCall(async (request) => {
 
   return { ok: true, role: op.role };
 });
+
+// ============================================================================
+// PARTIE 1 — REGISTRATION VALIDATION & HONEST NOTIFICATION DISPATCH
+// ============================================================================
+export const dispatchRegistrationNotification = onCall(async (request) => {
+  const auth = assertVerified(request.auth as VerifiedAuthContext);
+  await resolveOperator(auth);
+
+  const notificationId = String(request.data?.notificationId || '').trim();
+  const recipientEmail = String(request.data?.recipientEmail || '').trim();
+  const subject = String(request.data?.subject || '').trim().slice(0, 180);
+  const body = String(request.data?.body || '').trim().slice(0, 2000);
+
+  if (!notificationId || !recipientEmail || !subject) {
+    throw new HttpsError('invalid-argument', 'Missing notification dispatch metadata.');
+  }
+
+  const webhookUrl = process.env.TRIMO_EMAIL_WEBHOOK_URL;
+  if (!webhookUrl) {
+    await db.doc(`notifications/${notificationId}`).set(
+      {
+        emailDeliveryStatus: 'skipped_unconfigured',
+        emailError: null,
+      },
+      { merge: true }
+    );
+    return { emailDeliveryStatus: 'skipped_unconfigured' };
+  }
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.TRIMO_EMAIL_WEBHOOK_BEARER
+          ? { Authorization: `Bearer ${process.env.TRIMO_EMAIL_WEBHOOK_BEARER}` }
+          : {}),
+      },
+      body: JSON.stringify({ to: recipientEmail, subject, text: body }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    await db.doc(`notifications/${notificationId}`).set(
+      {
+        emailDeliveryStatus: 'sent',
+        emailError: null,
+      },
+      { merge: true }
+    );
+    return { emailDeliveryStatus: 'sent' };
+  } catch (err: any) {
+    const errMsg = String(err?.message || 'Email relay failure').slice(0, 350);
+    await db.doc(`notifications/${notificationId}`).set(
+      {
+        emailDeliveryStatus: 'failed',
+        emailError: errMsg,
+      },
+      { merge: true }
+    );
+    return { emailDeliveryStatus: 'failed', emailError: errMsg };
+  }
+});
+
+export const rejectRegistrationRequestAdmin = onCall(async (request) => {
+  const auth = assertVerified(request.auth as VerifiedAuthContext);
+  const op = await assertPlatformPermission(auth, 'manage_users');
+
+  const requestId = String(request.data?.requestId || '').trim();
+  const rejectionReason = String(request.data?.rejectionReason || '').trim().slice(0, 600);
+  if (!requestId || rejectionReason.length < 3) {
+    throw new HttpsError('invalid-argument', 'requestId and rejectionReason (>= 3 chars) are required.');
+  }
+
+  const reqRef = db.doc(`registrationRequests/${requestId}`);
+  const snap = await reqRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Registration request not found.');
+  }
+  const reqData = snap.data()!;
+  const nowIso = new Date().toISOString();
+  const history = Array.isArray(reqData.decisionHistory) ? reqData.decisionHistory : [];
+
+  const batch = db.batch();
+  batch.update(reqRef, {
+    status: 'REJECTED',
+    rejectionReason,
+    reviewedByUid: auth.uid,
+    decisionHistory: [
+      ...history,
+      {
+        id: `dec_${Date.now()}`,
+        action: 'rejected',
+        fromStatus: reqData.status,
+        toStatus: 'REJECTED',
+        actorUid: auth.uid,
+        actorName: auth.token.email || 'Admin TRIMO',
+        comment: null,
+        reason: rejectionReason,
+        createdAt: nowIso,
+      },
+    ],
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  batch.update(db.doc(`accounts/${reqData.applicantUid}`), {
+    accountStatus: 'rejected',
+    suspensionReason: rejectionReason.slice(0, 300),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: auth.uid,
+    actorRole: op.role,
+    action: 'reject_registration_request',
+    resourceType: 'registrationRequest',
+    resourceId: requestId,
+    reason: rejectionReason.slice(0, 350),
+    result: 'success',
+  });
+
+  return { ok: true, requestId, status: 'REJECTED' };
+});
+

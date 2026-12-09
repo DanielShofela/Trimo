@@ -191,6 +191,44 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                {isFr ? 'E-mail administratif des préinscriptions' : 'Registration Admin Contact Email'}
+              </label>
+              <input
+                type="email"
+                disabled={!canManageConfig}
+                value={form.registrationContactEmail || ''}
+                onChange={(e) =>
+                  setForm({ ...form, registrationContactEmail: e.target.value || null })
+                }
+                placeholder="admissions@..."
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                {isFr ? 'Règle de rattrapage par défaut (LMD)' : 'Default Retake Rule (LMD)'}
+              </label>
+              <select
+                disabled={!canManageConfig}
+                value={form.defaultRetakeRule || 'keep_best'}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    defaultRetakeRule: e.target.value as PlatformGlobalConfig['defaultRetakeRule'],
+                  })
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              >
+                <option value="keep_best">{isFr ? 'Conserver la meilleure note' : 'Keep best grade'}</option>
+                <option value="replace_with_retake">{isFr ? 'Remplacer par le rattrapage' : 'Replace with retake'}</option>
+                <option value="cap_at_pass">{isFr ? 'Plafonner au seuil de validation' : 'Cap at pass threshold'}</option>
+              </select>
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-500 mb-1.5">
               {isFr ? 'Langues disponibles' : 'Enabled Languages'}

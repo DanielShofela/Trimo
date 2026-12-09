@@ -73,7 +73,10 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformGlobalConfig = {
   enableFutureSubscriptionsModule: false,
   maintenanceMode: false,
   maintenanceMessage: 'Maintenance technique en cours. L’accès standard reprendra très prochainement.',
-  platformVersion: '2.4.0',
+  platformVersion: '2.5.0',
+  registrationContactEmail: null,
+  registrationDocumentRules: [],
+  defaultRetakeRule: 'keep_best',
 };
 
 export interface ResolvedOperatorPrivilege {
@@ -267,7 +270,14 @@ export async function saveGlobalConfig(
       enableFutureSubscriptionsModule: Boolean(config.enableFutureSubscriptionsModule),
       maintenanceMode: Boolean(config.maintenanceMode),
       maintenanceMessage: config.maintenanceMessage.trim().slice(0, 500),
-      platformVersion: config.platformVersion.trim().slice(0, 40) || '2.4.0',
+      platformVersion: config.platformVersion.trim().slice(0, 40) || '2.5.0',
+      registrationContactEmail: config.registrationContactEmail?.trim()
+        ? config.registrationContactEmail.trim().slice(0, 254)
+        : null,
+      registrationDocumentRules: Array.isArray(config.registrationDocumentRules)
+        ? config.registrationDocumentRules.slice(0, 50)
+        : [],
+      defaultRetakeRule: config.defaultRetakeRule || 'keep_best',
       updatedByUid: actorUid,
       updatedAt: serverTimestamp(),
     });

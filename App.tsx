@@ -2,22 +2,29 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   AcademicProfile,
+  AcademicRegulationRecord,
   AccountFamilyLink,
   AccountProfile,
   AccountSchoolLink,
   ConsentStatus,
   EvaluationType,
+  ExamAttendanceStatus,
+  ExamSession,
   FamilyStudentLink,
   Grade,
   Language,
   Period,
   PlatformGlobalConfig,
+  PlatformNotification,
+  RegistrationRequest,
   SchoolPeriodTemplate,
   SchoolSubjectTemplate,
   Simulation,
   Subject,
+  SubjectComponent,
   SupportSession,
   SystemAnnouncement,
+  TeachingUnit,
   Theme,
   WorkspaceSpace,
 } from './types';
@@ -25,6 +32,7 @@ import DashboardTab from './components/DashboardTab';
 import SubjectsTab from './components/SubjectsTab';
 import GradesTab from './components/GradesTab';
 import PeriodsTab from './components/PeriodsTab';
+import ExamsTab from './components/ExamsTab';
 import GuideTab from './components/GuideTab';
 import ConsentBanner from './components/ConsentBanner';
 import AdModal from './components/AdModal';
@@ -32,6 +40,8 @@ import Logo from './components/Logo';
 import ChronoFlowFAB from './components/ChronoFlowFAB';
 import AuthScreen from './components/AuthScreen';
 import OnboardingWorkspaceModal from './components/OnboardingWorkspaceModal';
+import RegistrationWizard from './components/RegistrationWizard';
+import WaitingRoomScreen from './components/WaitingRoomScreen';
 import SchoolWorkspace from './components/SchoolWorkspace';
 import ParentWorkspaceBar from './components/ParentWorkspaceBar';
 import PWAInstallButton from './components/PWAInstallButton';
@@ -46,28 +56,45 @@ import {
   computeOverallAverage,
 } from './src/domain/academicEngine';
 import {
+  addExamSessionDoc,
   addGradeDoc,
   addPeriodDoc,
   addSimulationDoc,
+  addSubjectComponentDoc,
   addSubjectDoc,
+  addTeachingUnitDoc,
+  convertSimpleSubjectToComposite,
+  convertSummaryPeriodToDetailed,
+  deleteExamSessionDoc,
   deleteGradeDoc,
   deletePeriodDoc,
   deleteSimulationDoc,
+  deleteSubjectComponentDoc,
   deleteSubjectDoc,
+  deleteTeachingUnitDoc,
   ensureAccountDocuments,
   loadAccessibleAcademicProfiles,
   migrateLocalStorageToProfile,
+  publishExamResultAtomic,
   readLegacyLocalStorage,
+  saveProfileAcademicRegulation,
   subscribeAcademicProfileData,
   subscribeAccountLinks,
   subscribeAccountProfile,
   syncTemplatesToStudentProfile,
   updateAccountConsent,
   updateAccountPreferences,
+  updateExamSessionDoc,
   updateGradeDoc,
   updatePeriodDoc,
+  updateSubjectComponentDoc,
   updateSubjectDoc,
 } from './src/services/trimoService';
+import {
+  markNotificationRead,
+  subscribeMyNotifications,
+  subscribeMyRegistrationRequests,
+} from './src/services/registrationService';
 import {
   DEFAULT_PLATFORM_CONFIG,
   ResolvedOperatorPrivilege,
@@ -79,7 +106,9 @@ import {
 } from './src/services/superAdminService';
 import {
   ArrowLeft,
+  Award,
   BarChart,
+  Bell,
   Book,
   Building2,
   Calendar,
@@ -110,7 +139,7 @@ declare global {
   }
 }
 
-export type Tab = 'dashboard' | 'subjects' | 'grades' | 'periods' | 'guide';
+export type Tab = 'dashboard' | 'subjects' | 'grades' | 'periods' | 'exams' | 'guide';
 
 const App: React.FC = () => {
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -148,8 +177,14 @@ const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [periods, setPeriods] = useState<Period[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [subjectComponents, setSubjectComponents] = useState<SubjectComponent[]>([]);
   const [grades, setGrades] = useState<Grade[]>([]);
   const [simulations, setSimulations] = useState<Simulation[]>([]);
+  const [teachingUnits, setTeachingUnits] = useState<TeachingUnit[]>([]);
+  const [examSessions, setExamSessions] = useState<ExamSession[]>([]);
+  const [academicRegulation, setAcademicRegulation] = useState<AcademicRegulationRecord | null>(
+    null
+  );
   const [activePeriodId, setActivePeriodId] = useState<string | null>(null);
 
   const [isWorkspaceModalOpen, setIsWorkspaceModalOpen] = useState(false);
@@ -174,6 +209,13 @@ const App: React.FC = () => {
   const [announcements, setAnnouncements] = useState<SystemAnnouncement[]>([]);
   const [activeBreakGlassSessions, setActiveBreakGlassSessions] = useState<SupportSession[]>([]);
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
+
+  // Registration & Notification states (Part 1)
+  const [myRegistrationRequests, setMyRegistrationRequests] = useState<RegistrationRequest[]>([]);
+  const [registrationsReady, setRegistrationsReady] = useState(false);
+  const [isCompletingRegistration, setIsCompletingRegistration] = useState(false);
+  const [myNotifications, setMyNotifications] = useState<PlatformNotification[]>([]);
+  const [isNotifDropdownOpen, setIsNotifDropdownOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const isInitialGradesCheck = useRef(true);
@@ -240,6 +282,10 @@ const App: React.FC = () => {
         setPlatformPrivilege(null);
         setPrivilegeReady(true);
         setActiveBreakGlassSessions([]);
+        setMyRegistrationRequests([]);
+        setMyNotifications([]);
+        setRegistrationsReady(false);
+        setIsCompletingRegistration(false);
         setLinksReady(false);
       }
     });
@@ -250,12 +296,14 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!authUser || !authUser.emailVerified) {
       setPrivilegeReady(true);
+      setRegistrationsReady(true);
       return;
     }
 
     let active = true;
     setLinksReady(false);
     setPrivilegeReady(false);
+    setRegistrationsReady(false);
 
     ensureAccountDocuments(authUser, { language, theme, consentStatus }).then((acc) => {
       if (!active) return;
@@ -284,6 +332,17 @@ const App: React.FC = () => {
       setActiveBreakGlassSessions(sessions);
     });
 
+    const unsubRegistrations = subscribeMyRegistrationRequests(authUser.uid, (reqs) => {
+      if (!active) return;
+      setMyRegistrationRequests(reqs);
+      setRegistrationsReady(true);
+    });
+
+    const unsubNotifications = subscribeMyNotifications(authUser.uid, (notifs) => {
+      if (!active) return;
+      setMyNotifications(notifs);
+    });
+
     const unsubLinks = subscribeAccountLinks(
       authUser.uid,
       (sLinks) => {
@@ -307,6 +366,8 @@ const App: React.FC = () => {
       active = false;
       unsubAccount();
       unsubSupportSessions();
+      unsubRegistrations();
+      unsubNotifications();
       unsubLinks();
     };
   }, [authUser]);
@@ -407,8 +468,12 @@ const App: React.FC = () => {
   useEffect(() => {
     setPeriods([]);
     setSubjects([]);
+    setSubjectComponents([]);
     setGrades([]);
     setSimulations([]);
+    setTeachingUnits([]);
+    setExamSessions([]);
+    setAcademicRegulation(null);
     setActivePeriodId(null);
     isInitialGradesCheck.current = true;
 
@@ -420,7 +485,13 @@ const App: React.FC = () => {
       setPeriods,
       setSubjects,
       setGrades,
-      setSimulations
+      setSimulations,
+      {
+        onSubjectComponents: setSubjectComponents,
+        onTeachingUnits: setTeachingUnits,
+        onExamSessions: setExamSessions,
+        onRegulation: setAcademicRegulation,
+      }
     );
     return unsub;
   }, [activeProfile?.id, authUser?.uid]);
@@ -575,22 +646,22 @@ const App: React.FC = () => {
   );
 
   const overallAverage = useMemo(
-    () => computeOverallAverage(gradesForActivePeriod, subjects),
-    [gradesForActivePeriod, subjects]
+    () => computeOverallAverage(gradesForActivePeriod, subjects, subjectComponents),
+    [gradesForActivePeriod, subjects, subjectComponents]
   );
 
   const { periodsInSameYear, annualAverage } = useMemo(
-    () => computeAnnualAverage(periods, activePeriod, grades, subjects),
-    [periods, activePeriod, grades, subjects]
+    () => computeAnnualAverage(periods, activePeriod, grades, subjects, subjectComponents),
+    [periods, activePeriod, grades, subjects, subjectComponents]
   );
 
   // Firestore CRUD handlers for activeProfile
   const originTypeForWrites: 'student' | 'family' | 'school' =
     activeSpace === 'school' ? 'school' : activeProfile?.managementOwnerType || 'student';
 
-  const addSubject = (subjectData: Omit<Subject, 'id'>) => {
+  const addSubject = async (subjectData: Omit<Subject, 'id'>): Promise<string | void> => {
     if (!activeProfile || isReadOnly) return;
-    void addSubjectDoc(activeProfile.id, subjectData, originTypeForWrites);
+    return addSubjectDoc(activeProfile.id, subjectData, originTypeForWrites);
   };
 
   const updateSubject = (updatedSubject: Subject) => {
@@ -601,7 +672,40 @@ const App: React.FC = () => {
   const deleteSubject = (subjectId: string) => {
     if (!activeProfile || isReadOnly) return;
     const gradesInSubject = grades.filter((g) => g.subjectId === subjectId);
-    void deleteSubjectDoc(activeProfile.id, subjectId, gradesInSubject);
+    const compsInSubject = subjectComponents.filter((c) => c.subjectId === subjectId);
+    void deleteSubjectDoc(activeProfile.id, subjectId, gradesInSubject, compsInSubject);
+  };
+
+  const handleAddComponent = async (
+    comp: Omit<SubjectComponent, 'id' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!activeProfile || isReadOnly) return;
+    return addSubjectComponentDoc(activeProfile.id, comp);
+  };
+
+  const handleUpdateComponent = async (comp: SubjectComponent) => {
+    if (!activeProfile || isReadOnly) return;
+    await updateSubjectComponentDoc(activeProfile.id, comp);
+  };
+
+  const handleDeleteComponent = async (componentId: string) => {
+    if (!activeProfile || isReadOnly) return;
+    await deleteSubjectComponentDoc(activeProfile.id, componentId);
+  };
+
+  const handleConvertSubjectToComposite = async (
+    subject: Subject,
+    initialComponentName: string,
+    internalCoefficient: number
+  ) => {
+    if (!activeProfile || isReadOnly) return;
+    await convertSimpleSubjectToComposite(
+      activeProfile.id,
+      subject,
+      initialComponentName,
+      internalCoefficient,
+      grades
+    );
   };
 
   const addGrade = (gradeData: Omit<Grade, 'id' | 'date' | 'periodId'>) => {
@@ -646,6 +750,70 @@ const App: React.FC = () => {
       const remaining = periods.filter((p) => p.id !== periodId);
       setActivePeriodId(remaining.length > 0 ? remaining[0].id : null);
     }
+  };
+
+  const handleConvertSummaryToDetailed = async (period: Period) => {
+    if (!activeProfile || isReadOnly) return;
+    await convertSummaryPeriodToDetailed(activeProfile.id, period);
+  };
+
+  const handleAddExam = async (
+    exam: Omit<ExamSession, 'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!activeProfile || !authUser || isReadOnly) return;
+    return addExamSessionDoc(activeProfile.id, authUser.uid, exam);
+  };
+
+  const handleUpdateExam = async (exam: ExamSession) => {
+    if (!activeProfile || isReadOnly) return;
+    await updateExamSessionDoc(activeProfile.id, exam);
+  };
+
+  const handleDeleteExam = async (examId: string) => {
+    if (!activeProfile || isReadOnly) return;
+    await deleteExamSessionDoc(activeProfile.id, examId);
+  };
+
+  const handlePublishExamResult = async (params: {
+    exam: ExamSession;
+    score: number | null;
+    bonus?: number | null;
+    attendanceStatus: ExamAttendanceStatus;
+    comment?: string;
+  }) => {
+    if (!activeProfile || !authUser || isReadOnly) return;
+    await publishExamResultAtomic({
+      profileId: activeProfile.id,
+      uid: authUser.uid,
+      exam: params.exam,
+      score: params.score,
+      bonus: params.bonus,
+      attendanceStatus: params.attendanceStatus,
+      comment: params.comment,
+      isOfficial: activeSpace === 'school',
+    });
+  };
+
+  const handleAddTeachingUnit = async (
+    ue: Omit<TeachingUnit, 'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!activeProfile || !authUser || isReadOnly) return;
+    return addTeachingUnitDoc(activeProfile.id, authUser.uid, ue);
+  };
+
+  const handleDeleteTeachingUnit = async (ueId: string) => {
+    if (!activeProfile || isReadOnly) return;
+    await deleteTeachingUnitDoc(activeProfile.id, ueId);
+  };
+
+  const handleSaveRegulation = async (
+    reg: Omit<
+      AcademicRegulationRecord,
+      'id' | 'scopeType' | 'scopeId' | 'updatedBy' | 'updatedAt'
+    >
+  ) => {
+    if (!activeProfile || !authUser || isReadOnly) return;
+    await saveProfileAcademicRegulation(activeProfile.id, authUser.uid, reg);
   };
 
   const handleAddSimulation = async (sim: {
@@ -714,7 +882,11 @@ const App: React.FC = () => {
         return (
           <DashboardTab
             subjects={subjects}
+            subjectComponents={subjectComponents}
             grades={gradesForActivePeriod}
+            allGrades={grades}
+            periods={periods}
+            examSessions={examSessions}
             overallAverage={overallAverage}
             periodGoal={activePeriodGoal}
             activePeriod={activePeriod}
@@ -726,6 +898,7 @@ const App: React.FC = () => {
             onAddSimulation={handleAddSimulation}
             onDeleteSimulation={handleDeleteSimulation}
             onNavigate={setActiveTab}
+            language={language}
             t={t}
           />
         );
@@ -734,10 +907,17 @@ const App: React.FC = () => {
           <SubjectsTab
             subjects={subjects}
             grades={gradesForActivePeriod}
+            subjectComponents={subjectComponents}
+            teachingUnits={teachingUnits}
             addSubject={addSubject}
             updateSubject={updateSubject}
             deleteSubject={deleteSubject}
+            onAddComponent={handleAddComponent}
+            onUpdateComponent={handleUpdateComponent}
+            onDeleteComponent={handleDeleteComponent}
+            onConvertToComposite={handleConvertSubjectToComposite}
             isReadOnly={isReadOnly}
+            language={language}
             t={t}
           />
         );
@@ -746,6 +926,7 @@ const App: React.FC = () => {
           <GradesTab
             grades={gradesForActivePeriod}
             subjects={subjects}
+            subjectComponents={subjectComponents}
             addGrade={addGrade}
             updateGrade={updateGrade}
             deleteGrade={deleteGrade}
@@ -755,6 +936,7 @@ const App: React.FC = () => {
             simulations={simulationsForActivePeriod}
             onAddSimulation={handleAddSimulation}
             onDeleteSimulation={handleDeleteSimulation}
+            language={language}
             t={t}
           />
         );
@@ -762,13 +944,42 @@ const App: React.FC = () => {
         return (
           <PeriodsTab
             periods={periods}
+            grades={grades}
+            subjects={subjects}
+            subjectComponents={subjectComponents}
             addPeriod={addPeriod}
             updatePeriod={updatePeriod}
             deletePeriod={deletePeriod}
+            onConvertSummaryToDetailed={handleConvertSummaryToDetailed}
             activePeriodId={activePeriodId}
             setActivePeriodId={setActivePeriodId}
             calculatedPeriodGoal={calculatedPeriodGoal}
             isReadOnly={isReadOnly}
+            language={language}
+            t={t}
+          />
+        );
+      case 'exams':
+        return (
+          <ExamsTab
+            subjects={subjects}
+            subjectComponents={subjectComponents}
+            grades={grades}
+            periods={periods}
+            activePeriodId={activePeriodId}
+            examSessions={examSessions}
+            teachingUnits={teachingUnits}
+            regulation={academicRegulation}
+            onAddExam={handleAddExam}
+            onUpdateExam={handleUpdateExam}
+            onDeleteExam={handleDeleteExam}
+            onPublishExamResult={handlePublishExamResult}
+            onAddTeachingUnit={handleAddTeachingUnit}
+            onDeleteTeachingUnit={handleDeleteTeachingUnit}
+            onSaveRegulation={handleSaveRegulation}
+            isReadOnly={isReadOnly}
+            schoolId={activeProfile?.schoolId || null}
+            language={language}
             t={t}
           />
         );
@@ -1005,6 +1216,81 @@ const App: React.FC = () => {
     );
   }
 
+  // Administrative pre-registration & approval gate (Part 1)
+  // Blocks all newly created/unapproved ÉCOLE, PARENT, and ÉLÈVE accounts from private workspaces
+  const requiresValidationGate =
+    !platformPrivilege?.isOperator &&
+    account &&
+    (account.accountStatus === 'pending_validation' || account.accountStatus === 'rejected') &&
+    !hasAnyWorkspace;
+
+  if (requiresValidationGate) {
+    if (!registrationsReady) {
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
+          <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+        </div>
+      );
+    }
+
+    const latestRequest = myRegistrationRequests[0] || null;
+
+    if (!latestRequest || isCompletingRegistration) {
+      return (
+        <>
+          <RegistrationWizard
+            user={authUser}
+            language={language}
+            theme={theme}
+            onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
+            onToggleTheme={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
+            globalConfig={globalConfig}
+            existingRequestToComplete={isCompletingRegistration ? latestRequest : null}
+            onSubmitted={() => setIsCompletingRegistration(false)}
+            onCancelComplete={
+              isCompletingRegistration ? () => setIsCompletingRegistration(false) : undefined
+            }
+          />
+          <OfflineIndicator t={t} />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <WaitingRoomScreen
+          user={authUser}
+          language={language}
+          theme={theme}
+          onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
+          onToggleTheme={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
+          request={latestRequest}
+          notifications={myNotifications}
+          globalConfig={globalConfig}
+          onCompleteApplication={() => setIsCompletingRegistration(true)}
+          onOpenContactSupport={() => setIsSupportModalOpen(true)}
+          onRefreshStatus={() => {
+            void authUser.getIdToken(true);
+            void refreshProfiles();
+          }}
+        />
+        <SupportWidgetModal
+          isOpen={isSupportModalOpen}
+          onClose={() => setIsSupportModalOpen(false)}
+          language={language}
+          uid={authUser.uid}
+          displayName={account.displayName}
+          email={authUser.email}
+          activeSpace={activeSpace}
+          activeBreakGlassSessions={activeBreakGlassSessions}
+        />
+        <OfflineIndicator t={t} />
+      </>
+    );
+  }
+
+  const unreadNotifCount = myNotifications.filter((n) => !n.read).length;
+
   const targetedAnnouncements = announcements.filter(
     (ann) =>
       ann.active &&
@@ -1095,11 +1381,12 @@ const App: React.FC = () => {
                 <DesktopTabButton tab="subjects" label={t.subjects} />
                 <DesktopTabButton tab="grades" label={t.grades} />
                 <DesktopTabButton tab="periods" label={t.periods} />
+                <DesktopTabButton tab="exams" label={t.exams} />
               </nav>
             )}
           </div>
 
-          {/* Right side: Average, Join/Create, PWA, Theme/Lang, Logout */}
+          {/* Right side: Average, Join/Create, Notifications, PWA, Theme/Lang, Logout */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {showAcademicShell && activeProfile && subjects.length > 0 && (
               <div className="text-right">
@@ -1109,7 +1396,7 @@ const App: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-slate-400 lg:hidden">
                   {t.average}
                 </p>
-                <p className="text-base sm:text-lg font-bold text-blue-600 dark:text-blue-400 leading-tight">
+                <p className="text-base sm:text-lg font-bold text-blue-600 dark:text-blue-400 leading-tight tabular-nums">
                   {overallAverage.toFixed(2)}
                   <span className="text-xs font-normal text-slate-500">/20</span>
                 </p>
@@ -1117,6 +1404,63 @@ const App: React.FC = () => {
             )}
 
             <PWAInstallButton t={t} />
+
+            {/* Notifications Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsNotifDropdownOpen((prev) => !prev)}
+                className="relative p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                aria-label="Notifications"
+              >
+                <Bell size={18} />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadNotifCount}
+                  </span>
+                )}
+              </button>
+              {isNotifDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-slate-800 rounded-xl shadow-xl border dark:border-slate-700 p-3 z-40 space-y-2">
+                  <div className="flex items-center justify-between border-b dark:border-slate-700 pb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Notifications
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsNotifDropdownOpen(false)}
+                      className="text-slate-400 hover:text-slate-600"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  {myNotifications.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-3 text-center">
+                      {language === 'fr' ? 'Aucune notification.' : 'No notifications.'}
+                    </p>
+                  ) : (
+                    <div className="max-h-72 overflow-y-auto space-y-2">
+                      {myNotifications.slice(0, 8).map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            if (!n.read) void markNotificationRead(n.id);
+                          }}
+                          className={`p-2.5 rounded-lg border text-xs cursor-pointer ${
+                            n.read
+                              ? 'border-slate-200 dark:border-slate-700 opacity-75'
+                              : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/30'
+                          }`}
+                        >
+                          <p className="font-bold text-slate-900 dark:text-slate-100">{n.title}</p>
+                          <p className="text-slate-600 dark:text-slate-300 mt-0.5">{n.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {platformPrivilege?.isOperator && (
               <button
@@ -1590,7 +1934,7 @@ const App: React.FC = () => {
             <MobileTabButton tab="subjects" icon={Book} label={t.subjects} />
             <MobileTabButton tab="grades" icon={ClipboardCheck} label={t.grades} />
             <MobileTabButton tab="periods" icon={Calendar} label={t.periods} />
-            <MobileTabButton tab="guide" icon={HelpCircle} label={t.guide} />
+            <MobileTabButton tab="exams" icon={Award} label={t.exams} />
           </div>
         </nav>
       )}

@@ -51,6 +51,10 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || isNumberInRange(data[field], minVal, maxVal);
     }
 
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
     function hasSameOptionalField(field) {
       return (!(field in existing()) && !(field in incoming()))
         || ((field in existing()) && (field in incoming()) && incoming()[field] == existing()[field]);
@@ -271,16 +275,17 @@ service cloud.firestore {
     // =========================================================================
     function isValidAccount(data) {
       return data.keys().hasAll(['uid', 'displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'accountStatus', 'suspensionReason', 'primarySpaceHint', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'accountStatus', 'suspensionReason', 'primarySpaceHint', 'activeRegistrationRequestId', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.preferredLanguage in ['fr', 'en']
         && data.theme in ['light', 'dark']
         && data.onboardingComplete is bool
         && data.hasMigratedLocal is bool
-        && (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended', 'pending_validation', 'rejected'])
         && isOptionalString(data, 'suspensionReason', 300)
         && (!('primarySpaceHint' in data) || data.primarySpaceHint == null || data.primarySpaceHint in ['student', 'family', 'school'])
+        && isOptionalId(data, 'activeRegistrationRequestId')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -314,7 +319,7 @@ service cloud.firestore {
 
     function isValidAcademicProfile(data) {
       return data.keys().hasAll(['firstName', 'lastName', 'managementOwnerType', 'managementOwnerId', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['firstName', 'lastName', 'managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'claimInviteId', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['firstName', 'lastName', 'managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'claimInviteId', 'pedagogicalMode', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
         && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
         && data.managementOwnerType in ['student', 'family', 'school']
@@ -324,6 +329,7 @@ service cloud.firestore {
         && isOptionalId(data, 'classId')
         && isOptionalString(data, 'className', 100)
         && isOptionalId(data, 'claimInviteId')
+        && (!('pedagogicalMode' in data) || data.pedagogicalMode == null || data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed'])
         && data.status in ['active', 'archived']
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
@@ -332,7 +338,7 @@ service cloud.firestore {
 
     function isValidPeriod(data) {
       return data.keys().hasAll(['name', 'startDate', 'endDate', 'originType', 'isArchived', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'originType', 'isArchived', 'schoolPeriodId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'originType', 'isArchived', 'schoolPeriodId', 'academicYearId', 'academicYearLabel', 'periodCategory', 'recordMode', 'periodAverage', 'annualWeight', 'status', 'source', 'comment', 'manualSummarySnapshot', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 40
         && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 40
@@ -340,38 +346,64 @@ service cloud.firestore {
         && data.originType in ['student', 'family', 'school']
         && data.isArchived is bool
         && isOptionalId(data, 'schoolPeriodId')
+        && isOptionalId(data, 'academicYearId')
+        && isOptionalString(data, 'academicYearLabel', 30)
+        && (!('periodCategory' in data) || data.periodCategory == null || data.periodCategory in ['trimester', 'semester', 'academic_year', 'custom'])
+        && (!('recordMode' in data) || data.recordMode == null || data.recordMode in ['detailed', 'summary'])
+        && isOptionalNumberInRange(data, 'periodAverage', 0, 20)
+        && isOptionalNumberInRange(data, 'annualWeight', 0.1, 20)
+        && (!('status' in data) || data.status == null || data.status in ['active', 'completed', 'upcoming'])
+        && (!('source' in data) || data.source == null || data.source in ['calculated', 'manual'])
+        && isOptionalString(data, 'comment', 500)
+        && (!('manualSummarySnapshot' in data) || data.manualSummarySnapshot == null || data.manualSummarySnapshot is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidSubject(data) {
       return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'originType', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'originType', 'schoolSubjectId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'originType', 'schoolSubjectId', 'subjectKind', 'teachingUnitId', 'ecueCredits', 'calculationMethod', 'ccWeightPercent', 'terminalWeightPercent', 'retakeRule', 'validationThreshold', 'eliminatoryThreshold', 'compensationEnabled', 'countUnjustifiedAbsenceAsZero', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && isNumberInRange(data.coefficient, 1, 10)
+        && isNumberInRange(data.coefficient, 0.25, 30)
         && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
         && isNumberInRange(data.goal, 0, 20)
         && isOptionalString(data, 'icon', 40)
         && data.originType in ['student', 'family', 'school']
         && isOptionalId(data, 'schoolSubjectId')
+        && (!('subjectKind' in data) || data.subjectKind == null || data.subjectKind in ['simple', 'composite'])
+        && isOptionalId(data, 'teachingUnitId')
+        && isOptionalNumberInRange(data, 'ecueCredits', 0, 60)
+        && (!('calculationMethod' in data) || data.calculationMethod == null || data.calculationMethod in ['continuous_only', 'cc_plus_terminal', 'terminal_only'])
+        && isOptionalNumberInRange(data, 'ccWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'terminalWeightPercent', 0, 100)
+        && (!('retakeRule' in data) || data.retakeRule == null || data.retakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass'])
+        && isOptionalNumberInRange(data, 'validationThreshold', 0, 20)
+        && isOptionalNumberInRange(data, 'eliminatoryThreshold', 0, 20)
+        && isOptionalBool(data, 'compensationEnabled')
+        && isOptionalBool(data, 'countUnjustifiedAbsenceAsZero')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidGrade(data) {
       return data.keys().hasAll(['subjectId', 'periodId', 'maxGrade', 'type', 'date', 'isOfficial', 'enteredByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'date', 'comment', 'bonus', 'isOfficial', 'enteredByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'customTypeLabel', 'date', 'comment', 'bonus', 'isOfficial', 'enteredByUid', 'componentId', 'examSessionId', 'sessionType', 'attendanceStatus', 'createdAt', 'updatedAt'])
         && isValidId(data.subjectId)
         && isValidId(data.periodId)
         && isOptionalString(data, 'name', 120)
         && isNumberInRange(data.maxGrade, 0.01, 1000)
         && (!('grade' in data) || data.grade == null || isNumberInRange(data.grade, 0, data.maxGrade))
-        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation']
+        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
+        && isOptionalString(data, 'customTypeLabel', 60)
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 40
         && isOptionalString(data, 'comment', 500)
         && isOptionalNumberInRange(data, 'bonus', 0, 100)
         && data.isOfficial is bool
         && isValidId(data.enteredByUid)
+        && isOptionalId(data, 'componentId')
+        && isOptionalId(data, 'examSessionId')
+        && (!('sessionType' in data) || data.sessionType == null || data.sessionType in ['normal', 'second_session', 'retake', 'exceptional'])
+        && (!('attendanceStatus' in data) || data.attendanceStatus == null || data.attendanceStatus in ['present', 'absent_justified', 'absent_unjustified', 'pending_result'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -384,14 +416,159 @@ service cloud.firestore {
         && isValidId(data.periodId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && isNumberInRange(data.maxGrade, 0.01, 1000)
-        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation']
+        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidAcademicYearRecord(data) {
+      return data.keys().hasAll(['label', 'startDate', 'endDate', 'pedagogicalMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['label', 'startDate', 'endDate', 'pedagogicalMode', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.label is string && data.label.size() >= 4 && data.label.size() <= 30
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 40
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 40
+        && data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed']
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectComponent(data) {
+      return data.keys().hasAll(['subjectId', 'name', 'internalCoefficient', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['subjectId', 'name', 'internalCoefficient', 'order', 'goal', 'color', 'createdAt', 'updatedAt'])
+        && isValidId(data.subjectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isNumberInRange(data.internalCoefficient, 0.1, 100)
+        && isNumberInRange(data.order, 0, 500)
+        && isOptionalNumberInRange(data, 'goal', 0, 20)
+        && (!('color' in data) || data.color == null || (data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeachingUnit(data) {
+      return data.keys().hasAll(['name', 'periodId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'ecueSubjectIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'code', 'periodId', 'academicYearId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'eliminatoryThreshold', 'ecueSubjectIds', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptionalString(data, 'code', 30)
+        && isValidId(data.periodId)
+        && isOptionalId(data, 'academicYearId')
+        && isNumberInRange(data.credits, 0, 120)
+        && isNumberInRange(data.coefficient, 0.25, 30)
+        && data.compensationEnabled is bool
+        && isNumberInRange(data.validationThreshold, 0, 20)
+        && isOptionalNumberInRange(data, 'eliminatoryThreshold', 0, 20)
+        && data.ecueSubjectIds is list && data.ecueSubjectIds.size() <= 40
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamSession(data) {
+      return data.keys().hasAll(['title', 'examType', 'subjectId', 'periodId', 'date', 'startTime', 'maxGrade', 'coefficient', 'sessionType', 'status', 'attendanceStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'examType', 'customTypeLabel', 'description', 'subjectId', 'componentId', 'teachingUnitId', 'periodId', 'academicYearId', 'schoolId', 'date', 'startTime', 'endTime', 'durationMinutes', 'room', 'additionalInfo', 'maxGrade', 'gradingScaleLabel', 'coefficient', 'finalWeightPercent', 'targetScore', 'sessionType', 'status', 'attendanceStatus', 'linkedGradeId', 'originalExamId', 'reminderMinutesBefore', 'publishedAt', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.examType in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
+        && isOptionalString(data, 'customTypeLabel', 60)
+        && isOptionalString(data, 'description', 500)
+        && isValidId(data.subjectId)
+        && isOptionalId(data, 'componentId')
+        && isOptionalId(data, 'teachingUnitId')
+        && isValidId(data.periodId)
+        && isOptionalId(data, 'academicYearId')
+        && isOptionalId(data, 'schoolId')
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 40
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 16
+        && isOptionalString(data, 'endTime', 16)
+        && isOptionalNumberInRange(data, 'durationMinutes', 5, 1440)
+        && isOptionalString(data, 'room', 80)
+        && isOptionalString(data, 'additionalInfo', 400)
+        && isNumberInRange(data.maxGrade, 0.01, 1000)
+        && isOptionalString(data, 'gradingScaleLabel', 60)
+        && isNumberInRange(data.coefficient, 0.1, 100)
+        && isOptionalNumberInRange(data, 'finalWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'targetScore', 0, 1000)
+        && data.sessionType in ['normal', 'second_session', 'retake', 'exceptional']
+        && data.status in ['PLANNED', 'UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'RESULT_PENDING', 'GRADE_PUBLISHED', 'CANCELLED', 'POSTPONED']
+        && data.attendanceStatus in ['present', 'absent_justified', 'absent_unjustified', 'pending_result']
+        && isOptionalId(data, 'linkedGradeId')
+        && isOptionalId(data, 'originalExamId')
+        && isOptionalNumberInRange(data, 'reminderMinutesBefore', 0, 20160)
+        && isOptionalString(data, 'publishedAt', 50)
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicRecord(data) {
+      return data.keys().hasAll(['scopeType', 'scopeId', 'pedagogicalMode', 'defaultCalculationMethod', 'defaultValidationThreshold', 'compensationEnabled', 'defaultRetakeRule', 'countUnjustifiedAbsenceAsZero', 'updatedAt'])
+        && data.keys().hasOnly(['scopeType', 'scopeId', 'pedagogicalMode', 'defaultCalculationMethod', 'defaultCcWeightPercent', 'defaultTerminalWeightPercent', 'defaultValidationThreshold', 'defaultEliminatoryThreshold', 'compensationEnabled', 'defaultRetakeRule', 'countUnjustifiedAbsenceAsZero', 'updatedBy', 'updatedAt'])
+        && data.scopeType in ['school', 'profile']
+        && isValidId(data.scopeId)
+        && data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed']
+        && data.defaultCalculationMethod in ['continuous_only', 'cc_plus_terminal', 'terminal_only']
+        && isOptionalNumberInRange(data, 'defaultCcWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'defaultTerminalWeightPercent', 0, 100)
+        && isNumberInRange(data.defaultValidationThreshold, 0, 20)
+        && isOptionalNumberInRange(data, 'defaultEliminatoryThreshold', 0, 20)
+        && data.compensationEnabled is bool
+        && data.defaultRetakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass']
+        && data.countUnjustifiedAbsenceAsZero is bool
+        && isOptionalId(data, 'updatedBy')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll(['referenceCode', 'applicantUid', 'applicantEmail', 'emailVerified', 'profileType', 'status', 'termsAccepted', 'termsAcceptedAt', 'attachments', 'adminComments', 'decisionHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referenceCode', 'applicantUid', 'applicantEmail', 'emailVerified', 'profileType', 'status', 'termsAccepted', 'termsAcceptedAt', 'studentPayload', 'parentPayload', 'schoolPayload', 'attachments', 'adminComments', 'decisionHistory', 'additionalInfoPrompt', 'rejectionReason', 'reviewedByUid', 'generatedInviteCode', 'activatedResources', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 40
+        && isValidId(data.applicantUid)
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 254
+        && data.emailVerified is bool
+        && data.profileType in ['student', 'parent', 'school']
+        && data.status in ['PENDING', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED', 'APPROVED', 'REJECTED', 'EXPIRED']
+        && data.termsAccepted is bool
+        && data.termsAcceptedAt is string && data.termsAcceptedAt.size() >= 8 && data.termsAcceptedAt.size() <= 50
+        && (!('studentPayload' in data) || data.studentPayload == null || data.studentPayload is map)
+        && (!('parentPayload' in data) || data.parentPayload == null || data.parentPayload is map)
+        && (!('schoolPayload' in data) || data.schoolPayload == null || data.schoolPayload is map)
+        && data.attachments is list && data.attachments.size() <= 30
+        && data.adminComments is list && data.adminComments.size() <= 100
+        && data.decisionHistory is list && data.decisionHistory.size() <= 100
+        && isOptionalString(data, 'additionalInfoPrompt', 1000)
+        && isOptionalString(data, 'rejectionReason', 600)
+        && isOptionalId(data, 'reviewedByUid')
+        && isOptionalString(data, 'generatedInviteCode', 40)
+        && (!('activatedResources' in data) || data.activatedResources == null || data.activatedResources is map)
+        && isOptionalString(data, 'expiresAt', 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'type', 'title', 'body', 'read', 'emailDeliveryStatus', 'createdAt'])
+        && data.keys().hasOnly(['recipientUid', 'recipientEmail', 'type', 'title', 'body', 'read', 'emailDeliveryStatus', 'emailError', 'relatedResourceId', 'createdAt'])
+        && isValidId(data.recipientUid)
+        && isOptionalString(data, 'recipientEmail', 254)
+        && data.type in ['registration_submitted', 'registration_under_review', 'additional_info_required', 'registration_approved', 'registration_rejected', 'account_activated', 'exam_reminder', 'system']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+        && data.read is bool
+        && data.emailDeliveryStatus in ['sent', 'failed', 'skipped_unconfigured']
+        && isOptionalString(data, 'emailError', 400)
+        && isOptionalId(data, 'relatedResourceId')
+        && data.createdAt is timestamp;
+    }
+
     function isValidSchool(data) {
       return data.keys().hasAll(['name', 'academicYear', 'ownerUid', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'academicYear', 'ownerUid', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'academicYear', 'ownerUid', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'pedagogicalMode', 'schoolType', 'country', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
         && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
         && isValidId(data.ownerUid)
@@ -399,6 +576,9 @@ service cloud.firestore {
         && isOptionalString(data, 'statusReason', 300)
         && isOptionalId(data, 'reviewedByUid')
         && (!('planTier' in data) || data.planTier == null || data.planTier in ['free', 'standard', 'enterprise'])
+        && (!('pedagogicalMode' in data) || data.pedagogicalMode == null || data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed'])
+        && (!('schoolType' in data) || data.schoolType == null || data.schoolType in ['primary', 'middle_school', 'high_school', 'university', 'training_institute', 'other'])
+        && isOptionalString(data, 'country', 80)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -440,12 +620,13 @@ service cloud.firestore {
 
     function isValidSchoolSubjectTemplate(data) {
       return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && isNumberInRange(data.coefficient, 1, 10)
+        && isNumberInRange(data.coefficient, 0.25, 30)
         && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
         && isNumberInRange(data.goal, 0, 20)
         && isOptionalString(data, 'icon', 40)
+        && (!('subjectKind' in data) || data.subjectKind == null || data.subjectKind in ['simple', 'composite'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -537,7 +718,7 @@ service cloud.firestore {
 
     function isValidPlatformGlobalConfig(data) {
       return data.keys().hasAll(['platformName', 'tagline', 'brandColor', 'availableLanguages', 'requireSchoolApproval', 'allowAutonomousRegistration', 'enableFutureSubscriptionsModule', 'maintenanceMode', 'maintenanceMessage', 'platformVersion', 'updatedByUid', 'updatedAt'])
-        && data.keys().hasOnly(['platformName', 'tagline', 'brandColor', 'logoMarkUrl', 'availableLanguages', 'requireSchoolApproval', 'allowAutonomousRegistration', 'enableFutureSubscriptionsModule', 'maintenanceMode', 'maintenanceMessage', 'platformVersion', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['platformName', 'tagline', 'brandColor', 'logoMarkUrl', 'availableLanguages', 'requireSchoolApproval', 'allowAutonomousRegistration', 'enableFutureSubscriptionsModule', 'maintenanceMode', 'maintenanceMessage', 'platformVersion', 'registrationContactEmail', 'registrationDocumentRules', 'defaultRetakeRule', 'updatedByUid', 'updatedAt'])
         && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 80
         && data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 200
         && data.brandColor is string && data.brandColor.size() == 7 && data.brandColor.matches('^#[0-9a-fA-F]{6}$')
@@ -549,6 +730,9 @@ service cloud.firestore {
         && data.maintenanceMode is bool
         && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 500
         && data.platformVersion is string && data.platformVersion.size() >= 1 && data.platformVersion.size() <= 40
+        && isOptionalString(data, 'registrationContactEmail', 254)
+        && (!('registrationDocumentRules' in data) || data.registrationDocumentRules == null || (data.registrationDocumentRules is list && data.registrationDocumentRules.size() <= 50))
+        && (!('defaultRetakeRule' in data) || data.defaultRetakeRule == null || data.defaultRetakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass'])
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -729,6 +913,90 @@ service cloud.firestore {
       allow delete: if isValidId(announcementId) && hasPlatformPermission('manage_announcements');
     }
 
+    // =========================================================================
+    // PRE-REGISTRATIONS & NOTIFICATIONS (PARTIE 1)
+    // =========================================================================
+    match /registrationRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (
+        existing().applicantUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().applicantUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools')
+      );
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidRegistrationRequest(incoming())
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().emailVerified == true
+        && incoming().termsAccepted == true
+        && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == null)
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidRegistrationRequest(incoming())
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().profileType == existing().profileType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Applicant completes missing details/documents when ADDITIONAL_INFO_REQUIRED
+          (existing().applicantUid == request.auth.uid
+            && existing().status == 'ADDITIONAL_INFO_REQUIRED'
+            && incoming().status == 'PENDING'
+            && hasSameOptionalField('reviewedByUid')
+            && hasSameOptionalField('rejectionReason')
+            && hasSameOptionalField('generatedInviteCode')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentPayload', 'parentPayload', 'schoolPayload', 'attachments', 'decisionHistory', 'status', 'updatedAt'])) ||
+          // Platform operator reviews, requests info, approves, or rejects (reason required on reject)
+          ((hasPlatformPermission('manage_users') || hasPlatformPermission('manage_schools'))
+            && (incoming().status != 'REJECTED' || ('rejectionReason' in incoming() && incoming().rejectionReason is string && incoming().rejectionReason.size() >= 3))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminComments', 'decisionHistory', 'additionalInfoPrompt', 'rejectionReason', 'reviewedByUid', 'generatedInviteCode', 'activatedResources', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerifiedUser() && (
+        existing().recipientUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().recipientUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow create: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidPlatformNotification(incoming())
+        && incoming().createdAt == request.time
+        && (
+          incoming().recipientUid == request.auth.uid ||
+          hasPlatformPermission('manage_users') ||
+          hasPlatformPermission('manage_schools')
+        );
+      allow update: if isValidId(notificationId)
+        && isVerifiedUser()
+        && existing().recipientUid == request.auth.uid
+        && isValidPlatformNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isVerifiedUser() && existing().recipientUid == request.auth.uid;
+    }
+
     match /supportTickets/{ticketId} {
       allow get: if isValidId(ticketId) && isVerifiedUser() && (
         existing().authorUid == request.auth.uid ||
@@ -897,13 +1165,23 @@ service cloud.firestore {
         || hasPlatformPermission('manage_users')
         || hasPlatformPermission('view_statistics');
       allow create: if isValidId(uid)
-        && isOwner(uid)
         && isValidAccount(incoming())
         && incoming().uid == uid
-        && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
         && (!('suspensionReason' in incoming()) || incoming().suspensionReason == null)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          // Root owner or existing platform operator initializes an active account
+          ((isRootOwner() || exists(platformAdminPath(uid)))
+            && isOwner(uid)
+            && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')) ||
+          // New public user account starts locked in pending_validation until Super Admin approval
+          (isOwner(uid)
+            && ('accountStatus' in incoming())
+            && incoming().accountStatus == 'pending_validation') ||
+          // Operator provisions account during approval
+          hasPlatformPermission('manage_users')
+        );
       allow update: if isValidId(uid)
         && isVerifiedUser()
         && isValidAccount(incoming())
@@ -911,16 +1189,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Self-service preference update (cannot change accountStatus or suspensionReason)
+          // Active user self-service preference update (cannot change accountStatus or suspensionReason)
           (isOwner(uid)
             && isActiveAccount()
             && hasSameOptionalField('accountStatus')
             && hasSameOptionalField('suspensionReason')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'primarySpaceHint', 'updatedAt'])) ||
-          // Super Admin or delegated manage_users suspension/reactivation (cannot suspend root_owner)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
+          // Pending validation applicant may link their submitted registrationRequestId or update UI language/theme
+          (isOwner(uid)
+            && hasSameOptionalField('accountStatus')
+            && hasSameOptionalField('suspensionReason')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['preferredLanguage', 'theme', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
+          // Super Admin or delegated manage_users activation / suspension / reactivation (cannot suspend root_owner)
           (hasPlatformPermission('manage_users')
             && (!exists(rootLockPath()) || uid != get(rootLockPath()).data.ownerUid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'suspensionReason', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'suspensionReason', 'onboardingComplete', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt']))
         );
 
       match /private/{docId} {
@@ -938,7 +1221,6 @@ service cloud.firestore {
         allow update: if isValidId(uid)
           && docId == 'pii'
           && isOwner(uid)
-          && isActiveAccount()
           && isValidAccountPrivatePii(incoming())
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'consentStatus', 'updatedAt']);
@@ -959,12 +1241,16 @@ service cloud.firestore {
         );
         allow create: if isValidId(uid)
           && isValidId(schoolId)
-          && isOwner(uid)
-          && isActiveAccount()
           && isValidAccountSchoolLink(incoming())
           && incoming().schoolId == schoolId
           && incoming().createdAt == request.time
-          && existsAfter(schoolMemberPath(schoolId, uid));
+          && (
+            (isOwner(uid)
+              && isActiveAccount()
+              && existsAfter(schoolMemberPath(schoolId, uid))) ||
+            hasPlatformPermission('manage_users') ||
+            hasPlatformPermission('manage_schools')
+          );
         allow delete: if isValidId(uid) && isValidId(schoolId) && (
           isOwner(uid) ||
           isSchoolAdmin(schoolId) ||
@@ -987,12 +1273,15 @@ service cloud.firestore {
         );
         allow create: if isValidId(uid)
           && isValidId(familyId)
-          && isOwner(uid)
-          && isActiveAccount()
           && isValidAccountFamilyLink(incoming())
           && incoming().familyId == familyId
           && incoming().createdAt == request.time
-          && existsAfter(familyMemberPath(familyId, uid));
+          && (
+            (isOwner(uid)
+              && isActiveAccount()
+              && existsAfter(familyMemberPath(familyId, uid))) ||
+            hasPlatformPermission('manage_users')
+          );
         allow delete: if isValidId(uid) && isValidId(familyId) && (
           isOwner(uid) ||
           isFamilyOwner(familyId) ||
@@ -1019,25 +1308,28 @@ service cloud.firestore {
       );
 
       allow create: if isValidId(profileId)
-        && isActiveAccount()
         && isValidAcademicProfile(incoming())
-        && incoming().createdByUid == request.auth.uid
         && incoming().status == 'active'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (incoming().managementOwnerType == 'student'
-            && incoming().managementOwnerId == request.auth.uid
-            && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
-            && (!('schoolId' in incoming()) || incoming().schoolId == null)) ||
-          (incoming().managementOwnerType == 'family'
-            && isFamilyOwner(incoming().managementOwnerId)
-            && (!('schoolId' in incoming()) || incoming().schoolId == null)
-            && existsAfter(familyStudentLinkPath(request.auth.uid, profileId))) ||
-          (incoming().managementOwnerType == 'school'
-            && ('schoolId' in incoming()) && incoming().schoolId == incoming().managementOwnerId
-            && isSchoolActive(incoming().schoolId)
-            && isSchoolAdminOrStaff(incoming().schoolId))
+          (isActiveAccount()
+            && incoming().createdByUid == request.auth.uid
+            && (
+              (incoming().managementOwnerType == 'student'
+                && incoming().managementOwnerId == request.auth.uid
+                && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
+                && (!('schoolId' in incoming()) || incoming().schoolId == null)) ||
+              (incoming().managementOwnerType == 'family'
+                && isFamilyOwner(incoming().managementOwnerId)
+                && (!('schoolId' in incoming()) || incoming().schoolId == null)
+                && existsAfter(familyStudentLinkPath(request.auth.uid, profileId))) ||
+              (incoming().managementOwnerType == 'school'
+                && ('schoolId' in incoming()) && incoming().schoolId == incoming().managementOwnerId
+                && isSchoolActive(incoming().schoolId)
+                && isSchoolAdminOrStaff(incoming().schoolId))
+            )) ||
+          hasPlatformPermission('manage_users')
         );
 
       allow update: if isValidId(profileId)
@@ -1053,7 +1345,7 @@ service cloud.firestore {
             && incoming().managementOwnerId == existing().managementOwnerId
             && hasSameOptionalField('studentAccountUid')
             && hasSameOptionalField('schoolId')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'classId', 'className', 'status', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'classId', 'className', 'pedagogicalMode', 'status', 'updatedAt'])) ||
           // Action 2: Student claims their unlinked profile via school_student or family_student invitation
           ((!('studentAccountUid' in existing()) || existing().studentAccountUid == null)
             && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
@@ -1082,12 +1374,30 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['managementOwnerType', 'managementOwnerId', 'schoolId', 'claimInviteId', 'updatedAt'])) ||
           // Action 4: Super Admin or delegated manage_users affiliation repair (never alters grades)
           (hasPlatformPermission('manage_users')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'status', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'pedagogicalMode', 'status', 'updatedAt']))
         );
 
       allow delete: if isValidId(profileId) && canWriteOfficialProfileData(profileId);
 
-      // Subcollection: Periods
+      // Subcollection: Academic Years
+      match /academicYears/{yearId} {
+        allow get: if isValidId(profileId) && isValidId(yearId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(yearId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicYearRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(yearId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicYearRecord(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startDate', 'endDate', 'pedagogicalMode', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(yearId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Periods (Detailed & Summary Historical)
       match /periods/{periodId} {
         allow get: if isValidId(profileId) && isValidId(periodId) && canReadProfileById(profileId);
         allow list: if isValidId(profileId) && canReadProfileById(profileId);
@@ -1102,11 +1412,11 @@ service cloud.firestore {
           && incoming().originType == existing().originType
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'isArchived', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'isArchived', 'academicYearId', 'academicYearLabel', 'periodCategory', 'recordMode', 'periodAverage', 'annualWeight', 'status', 'source', 'comment', 'manualSummarySnapshot', 'updatedAt']);
         allow delete: if isValidId(profileId) && isValidId(periodId) && canWriteOfficialProfileData(profileId);
       }
 
-      // Subcollection: Subjects
+      // Subcollection: Subjects (Simple, Composite, or ECUE)
       match /subjects/{subjectId} {
         allow get: if isValidId(profileId) && isValidId(subjectId) && canReadProfileById(profileId);
         allow list: if isValidId(profileId) && canReadProfileById(profileId);
@@ -1121,8 +1431,76 @@ service cloud.firestore {
           && incoming().originType == existing().originType
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'teachingUnitId', 'ecueCredits', 'calculationMethod', 'ccWeightPercent', 'terminalWeightPercent', 'retakeRule', 'validationThreshold', 'eliminatoryThreshold', 'compensationEnabled', 'countUnjustifiedAbsenceAsZero', 'updatedAt']);
         allow delete: if isValidId(profileId) && isValidId(subjectId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Subject Components (1-level composite children)
+      match /subjectComponents/{componentId} {
+        allow get: if isValidId(profileId) && isValidId(componentId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(componentId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubjectComponent(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(componentId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubjectComponent(incoming())
+          && incoming().subjectId == existing().subjectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'internalCoefficient', 'order', 'goal', 'color', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(componentId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: University Teaching Units (UE)
+      match /teachingUnits/{ueId} {
+        allow get: if isValidId(profileId) && isValidId(ueId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(ueId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidTeachingUnit(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(ueId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidTeachingUnit(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'periodId', 'academicYearId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'eliminatoryThreshold', 'ecueSubjectIds', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(ueId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Exam Sessions (Partiels & Examens)
+      match /examSessions/{examId} {
+        allow get: if isValidId(profileId) && isValidId(examId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(examId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidExamSession(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(examId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidExamSession(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'examType', 'customTypeLabel', 'description', 'subjectId', 'componentId', 'teachingUnitId', 'periodId', 'academicYearId', 'schoolId', 'date', 'startTime', 'endTime', 'durationMinutes', 'room', 'additionalInfo', 'maxGrade', 'gradingScaleLabel', 'coefficient', 'finalWeightPercent', 'targetScore', 'sessionType', 'status', 'attendanceStatus', 'linkedGradeId', 'originalExamId', 'reminderMinutesBefore', 'publishedAt', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(examId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Pedagogical Regulation Settings per Profile
+      match /academicRecords/{recordId} {
+        allow get: if isValidId(profileId) && isValidId(recordId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create, update: if isValidId(profileId) && isValidId(recordId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicRecord(incoming())
+          && incoming().scopeType == 'profile'
+          && incoming().scopeId == profileId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(profileId) && isValidId(recordId) && canWriteOfficialProfileData(profileId);
       }
 
       // Subcollection: Grades
@@ -1140,7 +1518,7 @@ service cloud.firestore {
           && isValidGrade(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'date', 'comment', 'bonus', 'enteredByUid', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'customTypeLabel', 'date', 'comment', 'bonus', 'componentId', 'examSessionId', 'sessionType', 'attendanceStatus', 'enteredByUid', 'updatedAt']);
         allow delete: if isValidId(profileId) && isValidId(gradeId) && canWriteOfficialProfileData(profileId);
       }
 
@@ -1184,17 +1562,17 @@ service cloud.firestore {
         hasPlatformPermission('view_statistics')
       );
       allow create: if isValidId(schoolId)
-        && isActiveAccount()
         && isValidSchool(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && (
-          (!schoolRequiresApproval() && incoming().status == 'active') ||
-          incoming().status == 'pending_approval' ||
-          hasPlatformPermission('manage_schools')
-        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(schoolMemberPath(schoolId, request.auth.uid));
+        && (
+          (isActiveAccount()
+            && incoming().ownerUid == request.auth.uid
+            && ((!schoolRequiresApproval() && incoming().status == 'active') || incoming().status == 'pending_approval')
+            && existsAfter(schoolMemberPath(schoolId, request.auth.uid))) ||
+          hasPlatformPermission('manage_schools') ||
+          hasPlatformPermission('manage_users')
+        );
       allow update: if isValidId(schoolId)
         && isVerifiedUser()
         && isValidSchool(incoming())
@@ -1202,17 +1580,17 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // School admin may edit name/academicYear, or archive an already active school (never self-approve/unsuspend)
+          // School admin may edit name/academicYear/pedagogicalMode, or archive an already active school (never self-approve/unsuspend)
           (isSchoolAdmin(schoolId)
             && isActiveAccount()
             && hasSameOptionalField('statusReason')
             && hasSameOptionalField('reviewedByUid')
             && hasSameOptionalField('planTier')
             && (incoming().status == existing().status || (existing().status == 'active' && incoming().status == 'archived'))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'status', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'pedagogicalMode', 'status', 'updatedAt'])) ||
           // Super Admin or delegated manage_schools admin governs lifecycle (approve, reject, suspend, reactivate)
           (hasPlatformPermission('manage_schools')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'pedagogicalMode', 'schoolType', 'country', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'updatedAt']))
         );
 
       match /members/{memberUid} {
@@ -1230,26 +1608,29 @@ service cloud.firestore {
           hasPlatformPermission('view_users')
         );
         allow create: if isValidId(schoolId) && isValidId(memberUid)
-          && isActiveAccount()
           && isValidSchoolMember(incoming())
           && incoming().uid == memberUid
           && incoming().status == 'active'
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
-            // Bootstrap initial school_admin when creating school
-            (memberUid == request.auth.uid
-              && incoming().role == 'school_admin'
-              && getAfter(/databases/$(database)/documents/schools/$(schoolId)).data.ownerUid == request.auth.uid) ||
-            // Existing school_admin adds member (only when school is active)
-            (isSchoolAdmin(schoolId) && isSchoolActive(schoolId)) ||
-            // Invited staff/teacher claims invitation atomically (only when school is active)
-            (memberUid == request.auth.uid
-              && isSchoolActive(schoolId)
-              && ('claimInviteId' in incoming())
-              && isValidClaimTransition(incoming().claimInviteId, 'school_staff')
-              && get(invitePath(incoming().claimInviteId)).data.schoolId == schoolId
-              && get(invitePath(incoming().claimInviteId)).data.roleToGrant == incoming().role)
+            (isActiveAccount() && (
+              // Bootstrap initial school_admin when creating school
+              (memberUid == request.auth.uid
+                && incoming().role == 'school_admin'
+                && getAfter(/databases/$(database)/documents/schools/$(schoolId)).data.ownerUid == request.auth.uid) ||
+              // Existing school_admin adds member (only when school is active)
+              (isSchoolAdmin(schoolId) && isSchoolActive(schoolId)) ||
+              // Invited staff/teacher claims invitation atomically (only when school is active)
+              (memberUid == request.auth.uid
+                && isSchoolActive(schoolId)
+                && ('claimInviteId' in incoming())
+                && isValidClaimTransition(incoming().claimInviteId, 'school_staff')
+                && get(invitePath(incoming().claimInviteId)).data.schoolId == schoolId
+                && get(invitePath(incoming().claimInviteId)).data.roleToGrant == incoming().role)
+            )) ||
+            hasPlatformPermission('manage_schools') ||
+            hasPlatformPermission('manage_users')
           );
         allow update: if isValidId(schoolId) && isValidId(memberUid)
           && isValidSchoolMember(incoming())
@@ -1350,8 +1731,30 @@ service cloud.firestore {
           && isValidSchoolSubjectTemplate(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'updatedAt']);
         allow delete: if isValidId(schoolId) && isValidId(subjectId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
+      }
+
+      match /regulations/{recordId} {
+        allow get: if isValidId(schoolId) && isValidId(recordId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow create, update: if isValidId(schoolId) && isValidId(recordId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidAcademicRecord(incoming())
+          && incoming().scopeType == 'school'
+          && incoming().scopeId == schoolId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(schoolId) && isValidId(recordId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
       }
     }
 
@@ -1370,13 +1773,16 @@ service cloud.firestore {
         hasPlatformPermission('manage_users')
       );
       allow create: if isValidId(familyId)
-        && isActiveAccount()
         && isValidFamily(incoming())
-        && incoming().primaryParentUid == request.auth.uid
         && incoming().status == 'active'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(familyMemberPath(familyId, request.auth.uid));
+        && (
+          (isActiveAccount()
+            && incoming().primaryParentUid == request.auth.uid
+            && existsAfter(familyMemberPath(familyId, request.auth.uid))) ||
+          hasPlatformPermission('manage_users')
+        );
       allow update: if isValidId(familyId)
         && isActiveAccount()
         && isFamilyOwner(familyId)
@@ -1398,16 +1804,18 @@ service cloud.firestore {
           hasPlatformPermission('manage_users')
         );
         allow create: if isValidId(familyId) && isValidId(memberUid)
-          && isActiveAccount()
           && isValidFamilyMember(incoming())
           && incoming().uid == memberUid
           && incoming().status == 'active'
           && incoming().createdAt == request.time
           && (
-            (memberUid == request.auth.uid
-              && incoming().role == 'parent_owner'
-              && getAfter(/databases/$(database)/documents/families/$(familyId)).data.primaryParentUid == request.auth.uid) ||
-            isFamilyOwner(familyId)
+            (isActiveAccount() && (
+              (memberUid == request.auth.uid
+                && incoming().role == 'parent_owner'
+                && getAfter(/databases/$(database)/documents/families/$(familyId)).data.primaryParentUid == request.auth.uid) ||
+              isFamilyOwner(familyId)
+            )) ||
+            hasPlatformPermission('manage_users')
           );
         allow update: if isValidId(familyId) && isValidId(memberUid)
           && isActiveAccount()
@@ -1440,7 +1848,6 @@ service cloud.firestore {
         hasActiveSupportGrant(existing().parentUid)
       );
       allow create: if isValidId(linkId)
-        && isActiveAccount()
         && isValidFamilyStudentLink(incoming())
         && linkId == (incoming().parentUid + '_' + incoming().profileId)
         && incoming().status == 'active'
@@ -1448,23 +1855,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Autonomous family owner creating child link
-          (incoming().accessMode == 'manage'
+          (isActiveAccount()
+            && incoming().accessMode == 'manage'
             && incoming().parentUid == request.auth.uid
             && ('familyId' in incoming()) && incoming().familyId != null
             && isFamilyOwner(incoming().familyId)) ||
           // School admin/staff creating read-only link
-          (incoming().accessMode == 'read_only'
+          (isActiveAccount()
+            && incoming().accessMode == 'read_only'
             && ('schoolId' in incoming()) && incoming().schoolId != null
             && isSchoolActive(incoming().schoolId)
             && isSchoolAdminOrStaff(incoming().schoolId)) ||
           // Parent claiming school_parent invitation atomically
-          (incoming().accessMode == 'read_only'
+          (isActiveAccount()
+            && incoming().accessMode == 'read_only'
             && incoming().parentUid == request.auth.uid
             && ('claimInviteId' in incoming())
             && isValidClaimTransition(incoming().claimInviteId, 'school_parent')
             && get(invitePath(incoming().claimInviteId)).data.profileId == incoming().profileId
             && get(invitePath(incoming().claimInviteId)).data.schoolId == incoming().schoolId) ||
-          // Super Admin or delegated manage_users repair link
+          // Super Admin or delegated manage_users activation/repair link
           hasPlatformPermission('manage_users')
         );
       allow update: if isValidId(linkId)
@@ -1568,7 +1978,6 @@ service cloud.firestore {
         hasPlatformPermission('manage_users')
       );
       allow create: if isValidId(inviteId)
-        && isActiveAccount()
         && isValidInvitation(incoming())
         && incoming().createdByUid == request.auth.uid
         && incoming().status == 'pending'
@@ -1577,13 +1986,17 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (incoming().targetType in ['school_parent', 'school_student', 'school_staff']
-            && ('schoolId' in incoming()) && incoming().schoolId != null
-            && isSchoolActive(incoming().schoolId)
-            && isSchoolAdminOrStaff(incoming().schoolId)) ||
-          (incoming().targetType == 'family_student'
-            && ('familyId' in incoming()) && incoming().familyId != null
-            && isFamilyOwner(incoming().familyId))
+          (isActiveAccount() && (
+            (incoming().targetType in ['school_parent', 'school_student', 'school_staff']
+              && ('schoolId' in incoming()) && incoming().schoolId != null
+              && isSchoolActive(incoming().schoolId)
+              && isSchoolAdminOrStaff(incoming().schoolId)) ||
+            (incoming().targetType == 'family_student'
+              && ('familyId' in incoming()) && incoming().familyId != null
+              && isFamilyOwner(incoming().familyId))
+          )) ||
+          hasPlatformPermission('manage_users') ||
+          hasPlatformPermission('manage_schools')
         );
       allow update: if isValidId(inviteId)
         && isVerifiedUser()

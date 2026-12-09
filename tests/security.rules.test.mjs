@@ -78,3 +78,50 @@ test('7. Single academic profile & strict PII isolation remain intact', () => {
   assert.ok(blueprint.entities.SupportSession, 'SupportSession schema missing');
   assert.match(rulesText, /match \/private\/\{docId\}[\s\S]*docId == 'pii'/);
 });
+
+test('8. Part 1 Registration requests enforce verified PENDING submission, applicant isolation, and mandatory rejection reason', () => {
+  assert.ok(blueprint.entities.RegistrationRequest, 'RegistrationRequest schema missing');
+  assert.match(
+    rulesText,
+    /match \/registrationRequests\/\{requestId\}[\s\S]*incoming\(\)\.applicantUid == request\.auth\.uid[\s\S]*incoming\(\)\.status == 'PENDING'[\s\S]*incoming\(\)\.emailVerified == true[\s\S]*incoming\(\)\.termsAccepted == true/
+  );
+  // Applicant can only submit additional info when status is ADDITIONAL_INFO_REQUIRED
+  assert.match(rulesText, /existing\(\)\.status == 'ADDITIONAL_INFO_REQUIRED'/);
+  // Rejection strictly requires non-trivial reason and never allows client deletion
+  assert.match(rulesText, /incoming\(\)\.status != 'REJECTED' \|\| \('rejectionReason' in incoming\(\) && incoming\(\)\.rejectionReason is string && incoming\(\)\.rejectionReason\.size\(\) >= 3\)/);
+  assert.match(rulesText, /match \/registrationRequests\/\{requestId\}[\s\S]*allow delete: if false;/);
+});
+
+test('9. Pending validation accounts cannot self-activate in accounts collection', () => {
+  assert.match(rulesText, /incoming\(\)\.accountStatus == 'pending_validation'/);
+  assert.match(
+    rulesText,
+    /hasSameOptionalField\('accountStatus'\)[\s\S]*incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['preferredLanguage', 'theme', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'\]\)/
+  );
+});
+
+test('10. Storage rules lock registration attachments to owner applicant and Root Owner with type/size caps', () => {
+  const storageRules = fs.readFileSync(path.join(rootDir, 'storage.rules'), 'utf8');
+  assert.match(storageRules, /allow read, write: if false;/);
+  assert.match(storageRules, /match \/registrations\/\{applicantUid\}\/\{requestId\}\/\{fileName\}/);
+  assert.match(storageRules, /request\.auth\.uid == applicantUid/);
+  assert.match(storageRules, /10 \* 1024 \* 1024/);
+  assert.match(storageRules, /application\/pdf\|image\/\(jpeg\|jpg\|png\|webp\)/);
+});
+
+test('11. Platform notifications restrict reads/creates and preserve honest emailDeliveryStatus', () => {
+  assert.ok(blueprint.entities.PlatformNotification, 'PlatformNotification schema missing');
+  assert.match(rulesText, /match \/notifications\/\{notificationId\}/);
+  assert.match(rulesText, /data\.emailDeliveryStatus in \['sent', 'failed', 'skipped_unconfigured'\]/);
+});
+
+test('12. Part 2-4 subcollections (components, exams, teachingUnits, years, regulations) enforce profile ownership rules', () => {
+  for (const entity of ['AcademicYearRecord', 'SubjectComponent', 'TeachingUnit', 'ExamSession', 'AcademicRecord']) {
+    assert.ok(blueprint.entities[entity], `${entity} schema missing in blueprint`);
+  }
+  for (const sub of ['academicYears', 'subjectComponents', 'teachingUnits', 'examSessions', 'academicRecords']) {
+    const matcher = new RegExp(`match \\/${sub}\\/\\{[^}]+\\}[\\s\\S]*canReadProfileById\\(profileId\\)[\\s\\S]*canWriteOfficialProfileData\\(profileId\\)`);
+    assert.match(rulesText, matcher, `Missing profile read/write isolation on ${sub}`);
+  }
+});
+

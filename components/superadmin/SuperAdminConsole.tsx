@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import {
   ArrowLeft,
   Building2,
+  ClipboardCheck,
   FileCheck2,
   GitBranch,
   KeyRound,
@@ -21,6 +22,7 @@ import {
 import {
   Language,
   PlatformGlobalConfig,
+  RegistrationRequest,
   SystemAnnouncement,
   Theme,
 } from '../../types';
@@ -40,9 +42,12 @@ import SuperAdminRolesView from './SuperAdminRolesView';
 import SuperAdminConfigView from './SuperAdminConfigView';
 import SuperAdminSupportView from './SuperAdminSupportView';
 import SuperAdminAuditView from './SuperAdminAuditView';
+import SuperAdminRegistrationsView from './SuperAdminRegistrationsView';
+import { subscribeAllRegistrationRequests } from '../../src/services/registrationService';
 
 export type SuperAdminSection =
   | 'dashboard'
+  | 'registrations'
   | 'schools'
   | 'users'
   | 'affiliations'
@@ -94,6 +99,7 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const t = translations[language];
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<PlatformSnapshot>(EMPTY_SNAPSHOT);
+  const [registrationRequests, setRegistrationRequests] = useState<RegistrationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const loginLoggedRef = useRef(false);
 
@@ -124,6 +130,12 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       visible: boolean;
     }> = [
       { id: 'dashboard', label: t.superAdmin.nav.dashboard, icon: LayoutDashboard, visible: canStats },
+      {
+        id: 'registrations',
+        label: language === 'fr' ? 'Inscriptions' : 'Registrations',
+        icon: ClipboardCheck,
+        visible: canUsers || canSchools,
+      },
       { id: 'schools', label: t.superAdmin.nav.schools, icon: Building2, visible: canSchools },
       { id: 'users', label: t.superAdmin.nav.users, icon: Users, visible: canUsers },
       { id: 'affiliations', label: t.superAdmin.nav.affiliations, icon: GitBranch, visible: canUsers },
@@ -133,7 +145,7 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       { id: 'audit', label: t.superAdmin.nav.audit, icon: FileCheck2, visible: privilege.role === 'root_owner' || canStats || canSupport },
     ];
     return items.filter((i) => i.visible);
-  }, [privilege, t]);
+  }, [privilege, t, language]);
 
   const [activeSection, setActiveSection] = useState<SuperAdminSection>(() =>
     privilege.role === 'platform_support' ? 'support' : 'dashboard'
@@ -183,6 +195,8 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     };
 
     void bootstrapAndAudit();
+    const unsubRegs = subscribeAllRegistrationRequests(setRegistrationRequests);
+    return () => unsubRegs();
   }, [privilege, user, refreshData]);
 
   if (!privilege.isOperator || !privilege.role) {
@@ -348,6 +362,21 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         <main className="flex-1 p-4 lg:p-6 overflow-y-auto">
           {activeSection === 'dashboard' && (
             <SuperAdminDashboard language={language} snapshot={snapshot} />
+          )}
+          {activeSection === 'registrations' && (
+            <SuperAdminRegistrationsView
+              language={language}
+              actorUid={user.uid}
+              actorName={displayName}
+              actorRole={privilege.role}
+              requests={registrationRequests}
+              canManage={
+                privilege.role === 'root_owner' ||
+                privilege.permissions.includes('manage_users') ||
+                privilege.permissions.includes('manage_schools')
+              }
+              onRefresh={() => void refreshData()}
+            />
           )}
           {activeSection === 'schools' && (
             <SuperAdminSchoolsView

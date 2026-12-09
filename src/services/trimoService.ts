@@ -18,11 +18,14 @@ import {
 } from 'firebase/firestore';
 import {
   AcademicProfile,
+  AcademicRegulationRecord,
+  AcademicYearRecord,
   AccountFamilyLink,
   AccountProfile,
   AccountSchoolLink,
   ConsentStatus,
   EvaluationType,
+  ExamSession,
   FamilySchoolLink,
   FamilyStudentLink,
   Grade,
@@ -30,6 +33,7 @@ import {
   InvitationRole,
   InvitationTargetType,
   Language,
+  PedagogicalMode,
   Period,
   School,
   SchoolClass,
@@ -39,6 +43,8 @@ import {
   SchoolSubjectTemplate,
   Simulation,
   Subject,
+  SubjectComponent,
+  TeachingUnit,
   Theme,
 } from '../../types';
 import { generateId, generateInviteCode, hashInviteCode } from '../domain/academicEngine';
@@ -94,6 +100,21 @@ export async function ensureAccountDocuments(
       return data;
     }
 
+    const isBootstrapOperator =
+      (user.email || '').toLowerCase() === 'digitalsoutien@gmail.com';
+    let isDelegatedOperator = false;
+    if (!isBootstrapOperator) {
+      try {
+        const adminSnap = await getDoc(doc(db, 'platformAdmins', user.uid));
+        isDelegatedOperator = adminSnap.exists();
+      } catch {
+        isDelegatedOperator = false;
+      }
+    }
+
+    const initialAccountStatus =
+      isBootstrapOperator || isDelegatedOperator ? ('active' as const) : ('pending_validation' as const);
+
     const displayName =
       (user.displayName && user.displayName.trim().slice(0, 120)) ||
       (user.email ? user.email.split('@')[0].slice(0, 120) : 'Utilisateur Trimo');
@@ -103,9 +124,9 @@ export async function ensureAccountDocuments(
       displayName,
       preferredLanguage: defaults.language,
       theme: defaults.theme,
-      onboardingComplete: localStorage.getItem('onboardingComplete') === 'true',
+      onboardingComplete: false,
       hasMigratedLocal: false,
-      accountStatus: 'active' as const,
+      accountStatus: initialAccountStatus,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -126,7 +147,7 @@ export async function ensureAccountDocuments(
       theme: defaults.theme,
       onboardingComplete: newAccount.onboardingComplete,
       hasMigratedLocal: false,
-      accountStatus: 'active',
+      accountStatus: initialAccountStatus,
     };
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.WRITE, `accounts/${user.uid}`);
@@ -446,16 +467,25 @@ export async function createSchoolWorkspace(
 // =============================================================================
 // ACADEMIC SUBCOLLECTIONS SUBSCRIPTIONS & CRUD
 // =============================================================================
+export interface ExtendedProfileSubscriptions {
+  onAcademicYears?: (items: AcademicYearRecord[]) => void;
+  onSubjectComponents?: (items: SubjectComponent[]) => void;
+  onTeachingUnits?: (items: TeachingUnit[]) => void;
+  onExamSessions?: (items: ExamSession[]) => void;
+  onRegulation?: (reg: AcademicRegulationRecord | null) => void;
+}
+
 export function subscribeAcademicProfileData(
   profileId: string,
   uid: string,
   onPeriods: (items: Period[]) => void,
   onSubjects: (items: Subject[]) => void,
   onGrades: (items: Grade[]) => void,
-  onSimulations: (items: Simulation[]) => void
+  onSimulations: (items: Simulation[]) => void,
+  extended?: ExtendedProfileSubscriptions
 ): Unsubscribe {
   const unsubPeriods = onSnapshot(
-    query(collection(db, 'academicProfiles', profileId, 'periods'), limit(50)),
+    query(collection(db, 'academicProfiles', profileId, 'periods'), limit(100)),
     (snap) => {
       onPeriods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Period, 'id'>) })));
     },
@@ -464,7 +494,7 @@ export function subscribeAcademicProfileData(
   );
 
   const unsubSubjects = onSnapshot(
-    query(collection(db, 'academicProfiles', profileId, 'subjects'), limit(100)),
+    query(collection(db, 'academicProfiles', profileId, 'subjects'), limit(150)),
     (snap) => {
       onSubjects(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Subject, 'id'>) })));
     },
@@ -499,11 +529,108 @@ export function subscribeAcademicProfileData(
       )
   );
 
+  const extraUnsubs: Unsubscribe[] = [];
+
+  if (extended?.onAcademicYears) {
+    const cb = extended.onAcademicYears;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'academicYears'), limit(50)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AcademicYearRecord, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/academicYears`
+          )
+      )
+    );
+  }
+
+  if (extended?.onSubjectComponents) {
+    const cb = extended.onSubjectComponents;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'subjectComponents'), limit(250)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubjectComponent, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/subjectComponents`
+          )
+      )
+    );
+  }
+
+  if (extended?.onTeachingUnits) {
+    const cb = extended.onTeachingUnits;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'teachingUnits'), limit(100)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TeachingUnit, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/teachingUnits`
+          )
+      )
+    );
+  }
+
+  if (extended?.onExamSessions) {
+    const cb = extended.onExamSessions;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'examSessions'), limit(250)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/examSessions`
+          )
+      )
+    );
+  }
+
+  if (extended?.onRegulation) {
+    const cb = extended.onRegulation;
+    extraUnsubs.push(
+      onSnapshot(
+        doc(db, 'academicProfiles', profileId, 'academicRecords', 'default'),
+        (snap) =>
+          cb(
+            snap.exists()
+              ? ({ id: snap.id, ...(snap.data() as Omit<AcademicRegulationRecord, 'id'>) })
+              : null
+          ),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.GET,
+            `academicProfiles/${profileId}/academicRecords/default`
+          )
+      )
+    );
+  }
+
   return () => {
     unsubPeriods();
     unsubSubjects();
     unsubGrades();
     unsubSims();
+    extraUnsubs.forEach((u) => u());
   };
 }
 
@@ -521,12 +648,28 @@ export async function addPeriodDoc(
       endDate: periodData.endDate,
       originType,
       isArchived: Boolean(periodData.isArchived),
+      periodCategory: periodData.periodCategory || 'trimester',
+      recordMode: periodData.recordMode || 'detailed',
+      annualWeight:
+        typeof periodData.annualWeight === 'number' && !isNaN(periodData.annualWeight)
+          ? periodData.annualWeight
+          : 1,
+      status: periodData.status || 'active',
+      source: periodData.source || (periodData.recordMode === 'summary' ? 'manual' : 'calculated'),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
     if (typeof periodData.goal === 'number' && !isNaN(periodData.goal)) {
       payload.goal = periodData.goal;
     }
+    if (typeof periodData.periodAverage === 'number' && !isNaN(periodData.periodAverage)) {
+      payload.periodAverage = periodData.periodAverage;
+    }
+    if (periodData.academicYearId) payload.academicYearId = periodData.academicYearId;
+    if (periodData.academicYearLabel) {
+      payload.academicYearLabel = periodData.academicYearLabel.trim().slice(0, 40);
+    }
+    if (periodData.comment) payload.comment = periodData.comment.trim().slice(0, 500);
     if (periodData.schoolPeriodId) {
       payload.schoolPeriodId = periodData.schoolPeriodId;
     }
@@ -546,6 +689,48 @@ export async function updatePeriodDoc(profileId: string, period: Period): Promis
       endDate: period.endDate,
       goal: typeof period.goal === 'number' && !isNaN(period.goal) ? period.goal : null,
       isArchived: Boolean(period.isArchived),
+      academicYearId: period.academicYearId || null,
+      academicYearLabel: period.academicYearLabel ? period.academicYearLabel.trim().slice(0, 40) : null,
+      periodCategory: period.periodCategory || 'trimester',
+      recordMode: period.recordMode || 'detailed',
+      periodAverage:
+        typeof period.periodAverage === 'number' && !isNaN(period.periodAverage)
+          ? period.periodAverage
+          : null,
+      annualWeight:
+        typeof period.annualWeight === 'number' && !isNaN(period.annualWeight)
+          ? period.annualWeight
+          : 1,
+      status: period.status || 'active',
+      source: period.source || (period.recordMode === 'summary' ? 'manual' : 'calculated'),
+      comment: period.comment ? period.comment.trim().slice(0, 500) : null,
+      manualSummarySnapshot: period.manualSummarySnapshot || null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function convertSummaryPeriodToDetailed(
+  profileId: string,
+  period: Period
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/periods/${period.id}`;
+  try {
+    const snapshot =
+      typeof period.periodAverage === 'number'
+        ? {
+            periodAverage: period.periodAverage,
+            comment: period.comment || null,
+            convertedAt: new Date().toISOString(),
+          }
+        : period.manualSummarySnapshot || null;
+
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'periods', period.id), {
+      recordMode: 'detailed',
+      source: 'calculated',
+      manualSummarySnapshot: snapshot,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -586,11 +771,32 @@ export async function addSubjectDoc(
       goal: subjectData.goal,
       icon: (subjectData.icon || 'Book').slice(0, 40),
       originType,
+      subjectKind: subjectData.subjectKind || 'simple',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (subjectData.schoolSubjectId) {
-      payload.schoolSubjectId = subjectData.schoolSubjectId;
+    if (subjectData.schoolSubjectId) payload.schoolSubjectId = subjectData.schoolSubjectId;
+    if (subjectData.teachingUnitId) payload.teachingUnitId = subjectData.teachingUnitId;
+    if (typeof subjectData.ecueCredits === 'number') payload.ecueCredits = subjectData.ecueCredits;
+    if (subjectData.calculationMethod) payload.calculationMethod = subjectData.calculationMethod;
+    if (typeof subjectData.ccWeightPercent === 'number') {
+      payload.ccWeightPercent = subjectData.ccWeightPercent;
+    }
+    if (typeof subjectData.terminalWeightPercent === 'number') {
+      payload.terminalWeightPercent = subjectData.terminalWeightPercent;
+    }
+    if (subjectData.retakeRule) payload.retakeRule = subjectData.retakeRule;
+    if (typeof subjectData.validationThreshold === 'number') {
+      payload.validationThreshold = subjectData.validationThreshold;
+    }
+    if (typeof subjectData.eliminatoryThreshold === 'number') {
+      payload.eliminatoryThreshold = subjectData.eliminatoryThreshold;
+    }
+    if (typeof subjectData.compensationEnabled === 'boolean') {
+      payload.compensationEnabled = subjectData.compensationEnabled;
+    }
+    if (typeof subjectData.countUnjustifiedAbsenceAsZero === 'boolean') {
+      payload.countUnjustifiedAbsenceAsZero = subjectData.countUnjustifiedAbsenceAsZero;
     }
     await setDoc(doc(db, 'academicProfiles', profileId, 'subjects', subjectId), payload);
     return subjectId;
@@ -602,14 +808,33 @@ export async function addSubjectDoc(
 export async function updateSubjectDoc(profileId: string, subject: Subject): Promise<void> {
   const path = `academicProfiles/${profileId}/subjects/${subject.id}`;
   try {
-    await updateDoc(doc(db, 'academicProfiles', profileId, 'subjects', subject.id), {
+    const patch: Record<string, unknown> = {
       name: subject.name.trim().slice(0, 100),
       coefficient: subject.coefficient,
       color: /^#[0-9a-fA-F]{6}$/.test(subject.color) ? subject.color : '#3b82f6',
       goal: subject.goal,
       icon: (subject.icon || 'Book').slice(0, 40),
+      subjectKind: subject.subjectKind || 'simple',
+      teachingUnitId: subject.teachingUnitId || null,
+      ecueCredits: typeof subject.ecueCredits === 'number' ? subject.ecueCredits : null,
+      calculationMethod: subject.calculationMethod || null,
+      ccWeightPercent: typeof subject.ccWeightPercent === 'number' ? subject.ccWeightPercent : null,
+      terminalWeightPercent:
+        typeof subject.terminalWeightPercent === 'number' ? subject.terminalWeightPercent : null,
+      retakeRule: subject.retakeRule || null,
+      validationThreshold:
+        typeof subject.validationThreshold === 'number' ? subject.validationThreshold : null,
+      eliminatoryThreshold:
+        typeof subject.eliminatoryThreshold === 'number' ? subject.eliminatoryThreshold : null,
+      compensationEnabled:
+        typeof subject.compensationEnabled === 'boolean' ? subject.compensationEnabled : null,
+      countUnjustifiedAbsenceAsZero:
+        typeof subject.countUnjustifiedAbsenceAsZero === 'boolean'
+          ? subject.countUnjustifiedAbsenceAsZero
+          : null,
       updatedAt: serverTimestamp(),
-    });
+    };
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'subjects', subject.id), patch);
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.UPDATE, path);
   }
@@ -618,7 +843,8 @@ export async function updateSubjectDoc(profileId: string, subject: Subject): Pro
 export async function deleteSubjectDoc(
   profileId: string,
   subjectId: string,
-  gradesInSubject: Grade[]
+  gradesInSubject: Grade[],
+  componentsInSubject: SubjectComponent[] = []
 ): Promise<void> {
   const path = `academicProfiles/${profileId}/subjects/${subjectId}`;
   try {
@@ -627,9 +853,113 @@ export async function deleteSubjectDoc(
     gradesInSubject.forEach((g) => {
       batch.delete(doc(db, 'academicProfiles', profileId, 'grades', g.id));
     });
+    componentsInSubject.forEach((c) => {
+      batch.delete(doc(db, 'academicProfiles', profileId, 'subjectComponents', c.id));
+    });
     await batch.commit();
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addSubjectComponentDoc(
+  profileId: string,
+  comp: Omit<SubjectComponent, 'id' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const componentId = generateId('comp');
+  const path = `academicProfiles/${profileId}/subjectComponents/${componentId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      subjectId: comp.subjectId,
+      name: comp.name.trim().slice(0, 100),
+      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      order: Number(comp.order) || 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof comp.goal === 'number' && !isNaN(comp.goal)) payload.goal = comp.goal;
+    if (comp.color && /^#[0-9a-fA-F]{6}$/.test(comp.color)) payload.color = comp.color;
+    await setDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId), payload);
+    return componentId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSubjectComponentDoc(
+  profileId: string,
+  comp: SubjectComponent
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjectComponents/${comp.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', comp.id), {
+      name: comp.name.trim().slice(0, 100),
+      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      order: Number(comp.order) || 0,
+      goal: typeof comp.goal === 'number' && !isNaN(comp.goal) ? comp.goal : null,
+      color: comp.color && /^#[0-9a-fA-F]{6}$/.test(comp.color) ? comp.color : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSubjectComponentDoc(
+  profileId: string,
+  componentId: string
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjectComponents/${componentId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Safely converts an existing simple subject into a composite subject without losing existing grades:
+ * creates the initial component and reassigns uncomponentized grades on this subject to that component.
+ */
+export async function convertSimpleSubjectToComposite(
+  profileId: string,
+  subject: Subject,
+  initialComponentName: string,
+  internalCoefficient: number,
+  existingGradesForSubject: Grade[]
+): Promise<string> {
+  const componentId = generateId('comp');
+  const path = `academicProfiles/${profileId}/subjects/${subject.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'academicProfiles', profileId, 'subjects', subject.id), {
+      subjectKind: 'composite',
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId), {
+      subjectId: subject.id,
+      name: initialComponentName.trim().slice(0, 100) || 'Composante principale',
+      internalCoefficient: Math.max(0.1, internalCoefficient || 1),
+      order: 0,
+      color: subject.color,
+      goal: subject.goal,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    existingGradesForSubject
+      .filter((g) => g.subjectId === subject.id && !g.componentId)
+      .forEach((g) => {
+        batch.update(doc(db, 'academicProfiles', profileId, 'grades', g.id), {
+          componentId,
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+    await batch.commit();
+    return componentId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, path);
   }
 }
 
@@ -657,6 +987,11 @@ export async function addGradeDoc(
     if (typeof gradeData.grade === 'number' && !isNaN(gradeData.grade)) payload.grade = gradeData.grade;
     if (gradeData.comment) payload.comment = gradeData.comment.trim().slice(0, 500);
     if (typeof gradeData.bonus === 'number' && !isNaN(gradeData.bonus)) payload.bonus = gradeData.bonus;
+    if (gradeData.customTypeLabel) payload.customTypeLabel = gradeData.customTypeLabel.trim().slice(0, 60);
+    if (gradeData.componentId) payload.componentId = gradeData.componentId;
+    if (gradeData.examSessionId) payload.examSessionId = gradeData.examSessionId;
+    if (gradeData.sessionType) payload.sessionType = gradeData.sessionType;
+    if (gradeData.attendanceStatus) payload.attendanceStatus = gradeData.attendanceStatus;
 
     await setDoc(doc(db, 'academicProfiles', profileId, 'grades', gradeId), payload);
     return gradeId;
@@ -675,9 +1010,14 @@ export async function updateGradeDoc(profileId: string, uid: string, grade: Grad
       grade: typeof grade.grade === 'number' && !isNaN(grade.grade) ? grade.grade : null,
       maxGrade: grade.maxGrade,
       type: grade.type,
+      customTypeLabel: grade.customTypeLabel ? grade.customTypeLabel.trim().slice(0, 60) : null,
       date: grade.date,
       comment: grade.comment ? grade.comment.trim().slice(0, 500) : null,
       bonus: typeof grade.bonus === 'number' && !isNaN(grade.bonus) ? grade.bonus : null,
+      componentId: grade.componentId || null,
+      examSessionId: grade.examSessionId || null,
+      sessionType: grade.sessionType || null,
+      attendanceStatus: grade.attendanceStatus || null,
       enteredByUid: uid,
       updatedAt: serverTimestamp(),
     });
@@ -724,6 +1064,317 @@ export async function deleteSimulationDoc(profileId: string, simId: string): Pro
     await deleteDoc(doc(db, 'academicProfiles', profileId, 'simulations', simId));
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+// =============================================================================
+// ACADEMIC YEARS, LMD TEACHING UNITS, EXAM SESSIONS & REGULATIONS
+// =============================================================================
+export async function addAcademicYearDoc(
+  profileId: string,
+  uid: string,
+  data: { label: string; startDate: string; endDate: string; pedagogicalMode: PedagogicalMode }
+): Promise<string> {
+  const yearId = generateId('yr');
+  const path = `academicProfiles/${profileId}/academicYears/${yearId}`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'academicYears', yearId), {
+      label: data.label.trim().slice(0, 40),
+      startDate: data.startDate,
+      endDate: data.endDate,
+      pedagogicalMode: data.pedagogicalMode,
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return yearId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function addTeachingUnitDoc(
+  profileId: string,
+  uid: string,
+  ue: Omit<TeachingUnit, 'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const ueId = generateId('ue');
+  const path = `academicProfiles/${profileId}/teachingUnits/${ueId}`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ueId), {
+      name: ue.name.trim().slice(0, 120),
+      code: ue.code ? ue.code.trim().slice(0, 30) : null,
+      periodId: ue.periodId,
+      academicYearId: ue.academicYearId || null,
+      credits: Math.max(0, Number(ue.credits) || 0),
+      coefficient: Math.max(0.1, Number(ue.coefficient) || 1),
+      compensationEnabled: Boolean(ue.compensationEnabled),
+      validationThreshold: Number(ue.validationThreshold) || 10,
+      eliminatoryThreshold:
+        typeof ue.eliminatoryThreshold === 'number' ? ue.eliminatoryThreshold : null,
+      ecueSubjectIds: ue.ecueSubjectIds || [],
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ueId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTeachingUnitDoc(
+  profileId: string,
+  ue: TeachingUnit
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/teachingUnits/${ue.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ue.id), {
+      name: ue.name.trim().slice(0, 120),
+      code: ue.code ? ue.code.trim().slice(0, 30) : null,
+      periodId: ue.periodId,
+      academicYearId: ue.academicYearId || null,
+      credits: Math.max(0, Number(ue.credits) || 0),
+      coefficient: Math.max(0.1, Number(ue.coefficient) || 1),
+      compensationEnabled: Boolean(ue.compensationEnabled),
+      validationThreshold: Number(ue.validationThreshold) || 10,
+      eliminatoryThreshold:
+        typeof ue.eliminatoryThreshold === 'number' ? ue.eliminatoryThreshold : null,
+      ecueSubjectIds: ue.ecueSubjectIds || [],
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTeachingUnitDoc(profileId: string, ueId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/teachingUnits/${ueId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ueId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addExamSessionDoc(
+  profileId: string,
+  uid: string,
+  exam: Omit<
+    ExamSession,
+    'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'
+  >
+): Promise<string> {
+  const examId = generateId('exm');
+  const path = `academicProfiles/${profileId}/examSessions/${examId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      title: exam.title.trim().slice(0, 140),
+      examType: exam.examType,
+      customTypeLabel: exam.customTypeLabel ? exam.customTypeLabel.trim().slice(0, 60) : null,
+      description: exam.description ? exam.description.trim().slice(0, 600) : null,
+      subjectId: exam.subjectId,
+      componentId: exam.componentId || null,
+      teachingUnitId: exam.teachingUnitId || null,
+      periodId: exam.periodId,
+      academicYearId: exam.academicYearId || null,
+      schoolId: exam.schoolId || null,
+      date: exam.date,
+      startTime: exam.startTime,
+      endTime: exam.endTime || null,
+      durationMinutes:
+        typeof exam.durationMinutes === 'number' ? exam.durationMinutes : null,
+      room: exam.room ? exam.room.trim().slice(0, 80) : null,
+      additionalInfo: exam.additionalInfo ? exam.additionalInfo.trim().slice(0, 300) : null,
+      maxGrade: Math.max(0.1, Number(exam.maxGrade) || 20),
+      gradingScaleLabel: exam.gradingScaleLabel || null,
+      coefficient: Math.max(0.1, Number(exam.coefficient) || 1),
+      finalWeightPercent:
+        typeof exam.finalWeightPercent === 'number' ? exam.finalWeightPercent : null,
+      targetScore: typeof exam.targetScore === 'number' ? exam.targetScore : null,
+      sessionType: exam.sessionType || 'normal',
+      status: exam.status || 'PLANNED',
+      attendanceStatus: exam.attendanceStatus || 'pending_result',
+      linkedGradeId: exam.linkedGradeId || null,
+      originalExamId: exam.originalExamId || null,
+      reminderMinutesBefore:
+        typeof exam.reminderMinutesBefore === 'number' ? exam.reminderMinutesBefore : null,
+      publishedAt: exam.publishedAt || null,
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'academicProfiles', profileId, 'examSessions', examId), payload);
+    return examId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateExamSessionDoc(
+  profileId: string,
+  exam: ExamSession
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/examSessions/${exam.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'examSessions', exam.id), {
+      title: exam.title.trim().slice(0, 140),
+      examType: exam.examType,
+      customTypeLabel: exam.customTypeLabel ? exam.customTypeLabel.trim().slice(0, 60) : null,
+      description: exam.description ? exam.description.trim().slice(0, 600) : null,
+      subjectId: exam.subjectId,
+      componentId: exam.componentId || null,
+      teachingUnitId: exam.teachingUnitId || null,
+      periodId: exam.periodId,
+      date: exam.date,
+      startTime: exam.startTime,
+      endTime: exam.endTime || null,
+      durationMinutes:
+        typeof exam.durationMinutes === 'number' ? exam.durationMinutes : null,
+      room: exam.room ? exam.room.trim().slice(0, 80) : null,
+      additionalInfo: exam.additionalInfo ? exam.additionalInfo.trim().slice(0, 300) : null,
+      maxGrade: Math.max(0.1, Number(exam.maxGrade) || 20),
+      gradingScaleLabel: exam.gradingScaleLabel || null,
+      coefficient: Math.max(0.1, Number(exam.coefficient) || 1),
+      finalWeightPercent:
+        typeof exam.finalWeightPercent === 'number' ? exam.finalWeightPercent : null,
+      targetScore: typeof exam.targetScore === 'number' ? exam.targetScore : null,
+      sessionType: exam.sessionType || 'normal',
+      status: exam.status,
+      attendanceStatus: exam.attendanceStatus,
+      linkedGradeId: exam.linkedGradeId || null,
+      originalExamId: exam.originalExamId || null,
+      reminderMinutesBefore:
+        typeof exam.reminderMinutesBefore === 'number' ? exam.reminderMinutesBefore : null,
+      publishedAt: exam.publishedAt || null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteExamSessionDoc(profileId: string, examId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/examSessions/${examId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'examSessions', examId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Publishes or updates the grade associated with an ExamSession atomically.
+ * Avoids duplicate grades by updating `linkedGradeId` if present, otherwise creates one.
+ */
+export async function publishExamResultAtomic(params: {
+  profileId: string;
+  uid: string;
+  exam: ExamSession;
+  score: number | null;
+  bonus?: number | null;
+  attendanceStatus: ExamSession['attendanceStatus'];
+  comment?: string;
+  isOfficial: boolean;
+}): Promise<string> {
+  const { profileId, uid, exam, score, bonus, attendanceStatus, comment, isOfficial } = params;
+  const gradeId = exam.linkedGradeId || generateId('grd');
+  const nowIso = new Date().toISOString();
+
+  try {
+    const batch = writeBatch(db);
+    const gradeRef = doc(db, 'academicProfiles', profileId, 'grades', gradeId);
+
+    const gradePayload: Record<string, unknown> = {
+      subjectId: exam.subjectId,
+      periodId: exam.periodId,
+      name: exam.title.slice(0, 120),
+      maxGrade: exam.maxGrade,
+      type: exam.examType,
+      customTypeLabel: exam.customTypeLabel || null,
+      date: exam.date ? new Date(`${exam.date}T${exam.startTime || '09:00'}`).toISOString() : nowIso,
+      comment: comment ? comment.trim().slice(0, 500) : null,
+      bonus: typeof bonus === 'number' && !isNaN(bonus) ? bonus : null,
+      componentId: exam.componentId || null,
+      examSessionId: exam.id,
+      sessionType: exam.sessionType,
+      attendanceStatus,
+      isOfficial,
+      enteredByUid: uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (typeof score === 'number' && !isNaN(score)) {
+      gradePayload.grade = score;
+    } else {
+      gradePayload.grade = null;
+    }
+
+    if (exam.linkedGradeId) {
+      batch.update(gradeRef, gradePayload);
+    } else {
+      gradePayload.createdAt = serverTimestamp();
+      batch.set(gradeRef, gradePayload);
+    }
+
+    const nextStatus: ExamSession['status'] =
+      typeof score === 'number' && !isNaN(score)
+        ? 'GRADE_PUBLISHED'
+        : attendanceStatus === 'pending_result'
+        ? 'RESULT_PENDING'
+        : 'COMPLETED';
+
+    batch.update(doc(db, 'academicProfiles', profileId, 'examSessions', exam.id), {
+      status: nextStatus,
+      attendanceStatus,
+      linkedGradeId: gradeId,
+      publishedAt: nextStatus === 'GRADE_PUBLISHED' ? nowIso : exam.publishedAt || null,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return gradeId;
+  } catch (error) {
+    handleFirestoreError(
+      auth,
+      error,
+      OperationType.WRITE,
+      `academicProfiles/${profileId}/examSessions/${exam.id}`
+    );
+  }
+}
+
+export async function saveProfileAcademicRegulation(
+  profileId: string,
+  uid: string,
+  reg: Omit<AcademicRegulationRecord, 'id' | 'scopeType' | 'scopeId' | 'updatedBy' | 'updatedAt'>
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/academicRecords/default`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'academicRecords', 'default'), {
+      scopeType: 'profile',
+      scopeId: profileId,
+      pedagogicalMode: reg.pedagogicalMode,
+      defaultCalculationMethod: reg.defaultCalculationMethod,
+      defaultCcWeightPercent: Number(reg.defaultCcWeightPercent) || 40,
+      defaultTerminalWeightPercent: Number(reg.defaultTerminalWeightPercent) || 60,
+      defaultValidationThreshold: Number(reg.defaultValidationThreshold) || 10,
+      defaultEliminatoryThreshold:
+        typeof reg.defaultEliminatoryThreshold === 'number' ? reg.defaultEliminatoryThreshold : null,
+      compensationEnabled: Boolean(reg.compensationEnabled),
+      defaultRetakeRule: reg.defaultRetakeRule,
+      countUnjustifiedAbsenceAsZero: Boolean(reg.countUnjustifiedAbsenceAsZero),
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, path);
   }
 }
 

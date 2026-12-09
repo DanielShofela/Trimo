@@ -1,4 +1,17 @@
-export type EvaluationType = 'Control' | 'Homework' | 'Quiz' | 'Project' | 'Oral' | 'Presentation';
+export type EvaluationType =
+  | 'Control'
+  | 'Homework'
+  | 'Quiz'
+  | 'Project'
+  | 'Oral'
+  | 'Presentation'
+  | 'ContinuousControl'
+  | 'Lab'
+  | 'Midterm'
+  | 'Final'
+  | 'Practical'
+  | 'Retake'
+  | 'Custom';
 
 export type Language = 'en' | 'fr';
 export type Theme = 'light' | 'dark';
@@ -23,8 +36,206 @@ export type PlatformPermission =
   | 'manage_announcements'
   | 'manage_global_settings';
 
-export type AccountStatus = 'active' | 'suspended';
+export type AccountStatus = 'active' | 'suspended' | 'pending_validation' | 'rejected';
 export type SchoolStatus = 'pending_approval' | 'active' | 'suspended' | 'rejected' | 'archived';
+
+// =============================================================================
+// PARTIE 1 — PRÉINSCRIPTIONS & VALIDATION ADMINISTRATIVE
+// =============================================================================
+export type RegistrationProfileType = 'student' | 'parent' | 'school';
+export type RegistrationStatus =
+  | 'PENDING'
+  | 'UNDER_REVIEW'
+  | 'ADDITIONAL_INFO_REQUIRED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'EXPIRED';
+
+export interface RegistrationAttachment {
+  id: string;
+  documentType: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath: string;
+  uploadedAt: string;
+  uploadedByUid: string;
+}
+
+export interface RegistrationDecisionEntry {
+  id: string;
+  action: 'submitted' | 'under_review' | 'additional_info_requested' | 'resubmitted' | 'approved' | 'rejected' | 'expired';
+  fromStatus: RegistrationStatus | null;
+  toStatus: RegistrationStatus;
+  actorUid: string;
+  actorName: string;
+  comment?: string | null;
+  reason?: string | null;
+  createdAt: string;
+}
+
+export interface RegistrationChildInput {
+  id: string;
+  firstName: string;
+  lastName: string;
+  birthDate: string;
+  schoolName: string;
+  className: string;
+  academicYear: string;
+  relationshipType: 'parent' | 'legal_guardian' | 'other';
+}
+
+export interface StudentRegistrationPayload {
+  firstName: string;
+  lastName: string;
+  birthDate: string;
+  isMinor: boolean;
+  email: string;
+  phone: string;
+  schoolName: string;
+  classOrLevel: string;
+  academicYear: string;
+  affiliationMode: 'autonomous' | 'attach_parent' | 'attach_school';
+  targetSchoolId?: string | null;
+  inviteCodeHint?: string | null;
+  legalGuardianName?: string | null;
+  legalGuardianEmail?: string | null;
+  legalGuardianPhone?: string | null;
+}
+
+export interface ParentRegistrationPayload {
+  firstName: string;
+  lastName: string;
+  birthDate: string;
+  email: string;
+  phone: string;
+  address: string;
+  familyName: string;
+  children: RegistrationChildInput[];
+}
+
+export interface SchoolRegistrationPayload {
+  officialName: string;
+  schoolType: 'primary' | 'middle_school' | 'high_school' | 'university' | 'training_institute' | 'other';
+  educationLevel: string;
+  address: string;
+  city: string;
+  country: string;
+  phone: string;
+  professionalEmail: string;
+  legalRepresentativeName: string;
+  legalRepresentativeRole: string;
+  estimatedStudentCount: number;
+  officialSchoolCode?: string | null;
+  academicYear: string;
+}
+
+export interface RegistrationRequest {
+  id: string;
+  referenceCode: string;
+  applicantUid: string;
+  applicantEmail: string;
+  emailVerified: boolean;
+  profileType: RegistrationProfileType;
+  status: RegistrationStatus;
+  termsAccepted: boolean;
+  termsAcceptedAt: string;
+  studentPayload?: StudentRegistrationPayload | null;
+  parentPayload?: ParentRegistrationPayload | null;
+  schoolPayload?: SchoolRegistrationPayload | null;
+  attachments: RegistrationAttachment[];
+  adminComments: Array<{
+    id: string;
+    authorUid: string;
+    authorName: string;
+    message: string;
+    createdAt: string;
+  }>;
+  decisionHistory: RegistrationDecisionEntry[];
+  additionalInfoPrompt?: string | null;
+  rejectionReason?: string | null;
+  reviewedByUid?: string | null;
+  generatedInviteCode?: string | null;
+  activatedResources?: {
+    accountUid: string;
+    schoolId?: string | null;
+    familyId?: string | null;
+    profileIds?: string[];
+  } | null;
+  expiresAt?: string | null;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface RegistrationDocumentRule {
+  id: string;
+  schoolType: SchoolRegistrationPayload['schoolType'] | 'all';
+  country: string; // e.g. 'FR', 'CI', 'SN', 'MA', 'ALL'
+  requiredDocTypes: string[];
+  optionalDocTypes: string[];
+}
+
+export interface PlatformNotification {
+  id: string;
+  recipientUid: string;
+  recipientEmail?: string | null;
+  type:
+    | 'registration_submitted'
+    | 'registration_under_review'
+    | 'additional_info_required'
+    | 'registration_approved'
+    | 'registration_rejected'
+    | 'account_activated'
+    | 'exam_reminder'
+    | 'system';
+  title: string;
+  body: string;
+  read: boolean;
+  emailDeliveryStatus: 'sent' | 'failed' | 'skipped_unconfigured';
+  emailError?: string | null;
+  relatedResourceId?: string | null;
+  createdAt?: any;
+}
+
+// =============================================================================
+// PARTIE 2, 3 & 4 — MATIÈRES COMPOSÉES, HISTORIQUE PÉRIODES, PARTIELS & LMD
+// =============================================================================
+export type SubjectKind = 'simple' | 'composite';
+export type PedagogicalMode = 'school_classic' | 'university_lmd' | 'mixed';
+export type PeriodRecordMode = 'detailed' | 'summary';
+export type PeriodStatus = 'active' | 'completed' | 'upcoming';
+export type PeriodSource = 'calculated' | 'manual';
+export type PeriodCategory = 'trimester' | 'semester' | 'academic_year' | 'custom';
+
+export type ExamSessionType = 'normal' | 'second_session' | 'retake' | 'exceptional';
+export type ExamStatus =
+  | 'PLANNED'
+  | 'UPCOMING'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'RESULT_PENDING'
+  | 'GRADE_PUBLISHED'
+  | 'CANCELLED'
+  | 'POSTPONED';
+export type ExamAttendanceStatus =
+  | 'present'
+  | 'absent_justified'
+  | 'absent_unjustified'
+  | 'pending_result';
+export type ExamCalculationMethod = 'continuous_only' | 'cc_plus_terminal' | 'terminal_only';
+export type RetakeRule = 'keep_best' | 'replace_with_retake' | 'cap_at_pass';
+
+export interface SubjectComponent {
+  id: string;
+  subjectId: string;
+  name: string;
+  internalCoefficient: number;
+  order: number;
+  goal?: number;
+  color?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
 
 export interface Subject {
   id: string;
@@ -35,6 +246,19 @@ export interface Subject {
   icon?: string;
   originType?: ManagementOwnerType;
   schoolSubjectId?: string | null;
+  // Composite extension (Part 2)
+  subjectKind?: SubjectKind;
+  // LMD / Exam rule extension (Part 4)
+  teachingUnitId?: string | null;
+  ecueCredits?: number;
+  calculationMethod?: ExamCalculationMethod;
+  ccWeightPercent?: number;
+  terminalWeightPercent?: number;
+  retakeRule?: RetakeRule;
+  validationThreshold?: number;
+  eliminatoryThreshold?: number | null;
+  compensationEnabled?: boolean;
+  countUnjustifiedAbsenceAsZero?: boolean;
 }
 
 export interface Grade {
@@ -45,11 +269,17 @@ export interface Grade {
   grade?: number;
   maxGrade: number;
   type: EvaluationType;
+  customTypeLabel?: string;
   date: string;
   comment?: string;
   bonus?: number;
   isOfficial?: boolean;
   enteredByUid?: string;
+  // Composite & Exam extensions
+  componentId?: string | null;
+  examSessionId?: string | null;
+  sessionType?: ExamSessionType;
+  attendanceStatus?: ExamAttendanceStatus;
 }
 
 export interface Period {
@@ -61,6 +291,107 @@ export interface Period {
   originType?: ManagementOwnerType;
   isArchived?: boolean;
   schoolPeriodId?: string | null;
+  // Historical period extensions (Part 3)
+  academicYearId?: string | null;
+  academicYearLabel?: string | null;
+  periodCategory?: PeriodCategory;
+  recordMode?: PeriodRecordMode;
+  periodAverage?: number | null;
+  annualWeight?: number;
+  status?: PeriodStatus;
+  source?: PeriodSource;
+  comment?: string | null;
+  manualSummarySnapshot?: {
+    periodAverage: number;
+    comment?: string | null;
+    convertedAt: string;
+  } | null;
+}
+
+export interface AcademicYearRecord {
+  id: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  pedagogicalMode: PedagogicalMode;
+  createdBy?: string;
+  ownerId?: string;
+  studentId?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface TeachingUnit {
+  id: string;
+  name: string;
+  code?: string;
+  periodId: string;
+  academicYearId?: string | null;
+  credits: number;
+  coefficient: number;
+  compensationEnabled: boolean;
+  validationThreshold: number;
+  eliminatoryThreshold?: number | null;
+  ecueSubjectIds: string[];
+  createdBy?: string;
+  ownerId?: string;
+  studentId?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface ExamSession {
+  id: string;
+  title: string;
+  examType: EvaluationType;
+  customTypeLabel?: string | null;
+  description?: string | null;
+  subjectId: string;
+  componentId?: string | null;
+  teachingUnitId?: string | null;
+  periodId: string;
+  academicYearId?: string | null;
+  schoolId?: string | null;
+  date: string;
+  startTime: string;
+  endTime?: string | null;
+  durationMinutes?: number | null;
+  room?: string | null;
+  additionalInfo?: string | null;
+  maxGrade: number;
+  gradingScaleLabel?: string | null;
+  coefficient: number;
+  finalWeightPercent?: number | null;
+  targetScore?: number | null;
+  sessionType: ExamSessionType;
+  status: ExamStatus;
+  attendanceStatus: ExamAttendanceStatus;
+  linkedGradeId?: string | null;
+  originalExamId?: string | null;
+  reminderMinutesBefore?: number | null;
+  publishedAt?: string | null;
+  createdBy?: string;
+  ownerId?: string;
+  studentId?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface AcademicRegulationRecord {
+  id: string;
+  scopeType: 'school' | 'profile';
+  scopeId: string;
+  pedagogicalMode: PedagogicalMode;
+  defaultCalculationMethod: ExamCalculationMethod;
+  defaultCcWeightPercent: number;
+  defaultTerminalWeightPercent: number;
+  defaultValidationThreshold: number;
+  defaultEliminatoryThreshold?: number | null;
+  compensationEnabled: boolean;
+  defaultRetakeRule: RetakeRule;
+  countUnjustifiedAbsenceAsZero: boolean;
+  updatedBy?: string;
+  updatedAt?: any;
 }
 
 export interface Simulation {
@@ -83,6 +414,7 @@ export interface AccountProfile {
   accountStatus?: AccountStatus;
   suspensionReason?: string | null;
   primarySpaceHint?: WorkspaceSpace | null;
+  activeRegistrationRequestId?: string | null;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -115,6 +447,7 @@ export interface AcademicProfile {
   schoolId?: string | null;
   classId?: string | null;
   className?: string | null;
+  pedagogicalMode?: PedagogicalMode;
   status: 'active' | 'archived';
   createdByUid: string;
   createdAt?: any;
@@ -130,6 +463,9 @@ export interface School {
   statusReason?: string | null;
   reviewedByUid?: string | null;
   planTier?: 'free' | 'standard' | 'enterprise';
+  pedagogicalMode?: PedagogicalMode;
+  schoolType?: SchoolRegistrationPayload['schoolType'];
+  country?: string | null;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -164,6 +500,7 @@ export interface SchoolSubjectTemplate {
   color: string;
   goal: number;
   icon?: string;
+  subjectKind?: SubjectKind;
 }
 
 export interface Family {
@@ -239,6 +576,9 @@ export interface PlatformGlobalConfig {
   maintenanceMode: boolean;
   maintenanceMessage: string;
   platformVersion: string;
+  registrationContactEmail?: string | null;
+  registrationDocumentRules?: RegistrationDocumentRule[];
+  defaultRetakeRule?: RetakeRule;
   updatedByUid?: string;
   updatedAt?: any;
 }

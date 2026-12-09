@@ -1,0 +1,45 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all access by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedInVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isRootOwnerStorage() {
+      return isSignedInVerified() && (
+        ('platformRole' in request.auth.token && request.auth.token.platformRole == 'root_owner') ||
+        request.auth.token.email == 'digitalsoutien@gmail.com'
+      );
+    }
+
+    function isAllowedDocType() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('^(application/pdf|image/(jpeg|jpg|png|webp))$');
+    }
+
+    // Private registration documents bucket:
+    // /registrations/{applicantUid}/{requestId}/{fileName}
+    // Never public. Readable only by owner applicant or Root Owner.
+    match /registrations/{applicantUid}/{requestId}/{fileName} {
+      allow read: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isRootOwnerStorage()
+      );
+      allow create, update: if isSignedInVerified()
+        && request.auth.uid == applicantUid
+        && isAllowedDocType();
+      allow delete: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isRootOwnerStorage()
+      );
+    }
+  }
+}
