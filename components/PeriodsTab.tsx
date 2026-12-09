@@ -15,6 +15,7 @@ interface PeriodsTabProps {
   activePeriodId: string | null;
   setActivePeriodId: (id: string) => void;
   calculatedPeriodGoal: number;
+  isReadOnly?: boolean;
   t: Translation;
 }
 
@@ -27,12 +28,13 @@ const initialFormState = {
   goal: '' as number | string,
 };
 
-const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePeriod, deletePeriod, activePeriodId, setActivePeriodId, calculatedPeriodGoal, t }) => {
+const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePeriod, deletePeriod, activePeriodId, setActivePeriodId, calculatedPeriodGoal, isReadOnly = false, t }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingPeriod, setEditingPeriod] = useState<Period | null>(null);
   const [formData, setFormData] = useState(initialFormState);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [periodToDelete, setPeriodToDelete] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (editingPeriod) {
@@ -55,18 +57,19 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePerio
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.name.trim() === '') return;
+    if (isReadOnly || formData.name.trim() === '') return;
 
     if (new Date(formData.endDate) < new Date(formData.startDate)) {
-      alert(t.endDateBeforeStartDateError);
+      setFormError(t.endDateBeforeStartDateError);
       return;
     }
     
     const goalValue = parseFloat(formData.goal as string);
     if (!isNaN(goalValue) && (goalValue < 0 || goalValue > 20)) {
-        alert(t.goalValidationError);
+        setFormError(t.goalValidationError);
         return;
     }
+    setFormError(null);
 
     const periodData = {
         name: formData.name,
@@ -112,7 +115,7 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePerio
     <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-xl shadow-md">
       <div className="flex justify-between items-center mb-6">
         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t.myPeriods}</h2>
-        {!isFormOpen && (
+        {!isReadOnly && !isFormOpen && (
           <button onClick={openForm} className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition-colors">
             <Plus size={18} />
             {t.add}
@@ -120,7 +123,7 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePerio
         )}
       </div>
 
-      {isFormOpen && (
+      {!isReadOnly && isFormOpen && (
         <form onSubmit={handleSubmit} className="mb-6 p-4 border dark:border-slate-700 rounded-lg space-y-4 bg-slate-50 dark:bg-slate-800/50">
           <h3 className="font-semibold text-lg">{editingPeriod ? t.editPeriodTitle : t.newPeriodTitle}</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -150,6 +153,7 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePerio
                 />
             </div>
           </div>
+          {formError && <p className="text-xs text-red-600 dark:text-red-400">{formError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={closeForm} className="bg-slate-300 dark:bg-slate-600 text-slate-800 dark:text-slate-100 px-4 py-2 rounded-lg hover:bg-slate-400 dark:hover:bg-slate-500 transition-colors">{t.cancel}</button>
             <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors">{editingPeriod ? t.save : t.add}</button>
@@ -198,18 +202,24 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({ periods, addPeriod, updatePerio
                         {period.goal !== undefined && <span className="text-xs text-blue-500 block" title={t.periodManualGoalLabel}>Manuel</span>}
                     </div>
                     <div className="hidden sm:flex col-span-2 justify-end items-center">
-                        <button onClick={() => handleEdit(period)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editPeriodAction} ${period.name}`}><Edit size={18} /></button>
-                        <button onClick={() => handleDeleteRequest(period.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deletePeriodAction} ${period.name}`}><Trash2 size={18} /></button>
+                      {!isReadOnly && !period.isArchived && (
+                        <>
+                          <button onClick={() => handleEdit(period)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editPeriodAction} ${period.name}`}><Edit size={18} /></button>
+                          <button onClick={() => handleDeleteRequest(period.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deletePeriodAction} ${period.name}`}><Trash2 size={18} /></button>
+                        </>
+                      )}
                     </div>
 
                     {/* --- Mobile View --- */}
                     <div className="sm:hidden">
                        <div className="flex justify-between items-start">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">{period.name}</span>
-                        <div className="flex items-center -my-2">
-                          <button onClick={() => handleEdit(period)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editPeriodAction} ${period.name}`}><Edit size={18} /></button>
-                          <button onClick={() => handleDeleteRequest(period.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deletePeriodAction} ${period.name}`}><Trash2 size={18} /></button>
-                        </div>
+                        {!isReadOnly && !period.isArchived && (
+                          <div className="flex items-center -my-2">
+                            <button onClick={() => handleEdit(period)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editPeriodAction} ${period.name}`}><Edit size={18} /></button>
+                            <button onClick={() => handleDeleteRequest(period.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deletePeriodAction} ${period.name}`}><Trash2 size={18} /></button>
+                          </div>
+                        )}
                       </div>
                        <div className="flex justify-between items-end mt-1 text-xs text-slate-500 dark:text-slate-400">
                          <span>{new Date(period.startDate).toLocaleDateString()} - {new Date(period.endDate).toLocaleDateString()}</span>

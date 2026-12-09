@@ -1,6 +1,6 @@
 // Fix: Implement the DashboardTab component.
 import React, { useMemo, useState } from 'react';
-import { Subject, Grade, Period } from '../types';
+import { Subject, Grade, Period, Simulation, EvaluationType } from '../types';
 import { Tab } from '../App';
 import {
   Target, TrendingUp, Clock, Map, Goal, CheckCircle, AlertTriangle
@@ -8,6 +8,8 @@ import {
 import { availableIcons, IconName } from './IconPicker';
 import GradeEvolutionChart, { ChartSeries } from './GradeEvolutionChart';
 import OnboardingGuide from './OnboardingGuide';
+import ReadOnlySimulationPanel from './ReadOnlySimulationPanel';
+import { computeRequiredGrade, computeRoadmap } from '../src/domain/academicEngine';
 
 interface DashboardTabProps {
   subjects: Subject[];
@@ -18,6 +20,10 @@ interface DashboardTabProps {
   periodsExist: boolean;
   gradesExist: boolean;
   onboardingComplete: boolean;
+  isReadOnly?: boolean;
+  simulations?: Simulation[];
+  onAddSimulation?: (sim: { subjectId: string; periodId: string; name: string; maxGrade: number; type: EvaluationType }) => Promise<void>;
+  onDeleteSimulation?: (simId: string) => Promise<void>;
   onNavigate: (tab: Tab) => void;
   t: any;
 }
@@ -31,6 +37,10 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
   periodsExist, 
   gradesExist, 
   onboardingComplete, 
+  isReadOnly = false,
+  simulations = [],
+  onAddSimulation,
+  onDeleteSimulation,
   onNavigate, 
   t 
 }) => {
@@ -56,65 +66,7 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
   }, [subjects, grades]);
 
   const roadmap = useMemo(() => {
-    if (!activePeriod) return [];
-    
-    const now = new Date().getTime();
-    const start = new Date(activePeriod.startDate).getTime();
-    const end = new Date(activePeriod.endDate).getTime();
-
-    if (now > end || end < start) return []; // Period is over or invalid
-
-    const totalDuration = end - start;
-    const elapsedDuration = now - start;
-    const progress = totalDuration > 0 ? Math.min(Math.max(elapsedDuration / totalDuration, 0), 1) : 1;
-
-    const actualGrades = grades.filter(g => typeof g.grade === 'number');
-    const plannedGrades = grades.filter(g => typeof g.grade !== 'number');
-
-    return subjects.map(subject => {
-      const subjectGrades = actualGrades.filter(g => g.subjectId === subject.id);
-      const subjectPlannedGrades = plannedGrades.filter(g => g.subjectId === subject.id);
-      const goal = subject.goal;
-      
-      if (subjectGrades.length === 0) {
-        return { subject, status: 'no_grades', requiredAverage: goal };
-      }
-      
-      const currentAverage = subjectGrades.reduce((acc, curr) => acc + (Math.min((curr.grade ?? 0) + (curr.bonus || 0), curr.maxGrade) / curr.maxGrade) * 20, 0) / subjectGrades.length;
-
-      if (currentAverage >= goal) {
-        return { subject, status: 'achieved' };
-      }
-      
-      if (progress >= 0.99) {
-          return { subject, status: 'below_goal', requiredAverage: currentAverage };
-      }
-
-      const numCurrentGrades = subjectGrades.length;
-      let numFutureGrades;
-
-      if (subjectPlannedGrades.length > 0) {
-        numFutureGrades = subjectPlannedGrades.length;
-      } else {
-        const estimatedTotalGrades = progress > 0.01 ? Math.max(numCurrentGrades + 1, Math.round(numCurrentGrades / progress)) : numCurrentGrades * 2;
-        numFutureGrades = Math.max(1, estimatedTotalGrades - numCurrentGrades);
-      }
-      
-      const requiredTotalPoints = goal * (numCurrentGrades + numFutureGrades);
-      const currentTotalPoints = currentAverage * numCurrentGrades;
-      const requiredFuturePoints = requiredTotalPoints - currentTotalPoints;
-      const requiredAverage = requiredFuturePoints / numFutureGrades;
-
-      if (requiredAverage > 20) {
-        return { subject, status: 'difficult', requiredAverage };
-      }
-      
-      if (requiredAverage < 0) {
-         return { subject, status: 'achieved' };
-      }
-
-      return { subject, status: 'in_progress', requiredAverage };
-    });
+    return computeRoadmap(subjects, grades, activePeriod);
   }, [subjects, grades, activePeriod]);
   
   const { chartData, maxX, displayScale } = useMemo(() => {
@@ -192,32 +144,8 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
 
   const getSubjectById = (id: string) => subjects.find(s => s.id === id);
   
-  const calculateRequiredGrade = (subjectIdForNewGrade: string, plannedGradeMax: number): { score: number | null, status: 'achieved' | 'possible' | 'impossible', bestPossible?: number } => {
-    const subject = getSubjectById(subjectIdForNewGrade);
-    if (!subject) return { score: null, status: 'impossible' };
-
-    const subjectGrades = grades.filter(g => g.subjectId === subjectIdForNewGrade && typeof g.grade === 'number');
-    const goal = subject.goal; // This is a /20 score
-
-    const numGrades = subjectGrades.length;
-    const currentTotalPoints = subjectGrades.reduce((acc, curr) => acc + (Math.min((curr.grade ?? 0) + (curr.bonus || 0), curr.maxGrade) / curr.maxGrade) * 20, 0);
-
-    const requiredTotalPointsForGoal = goal * (numGrades + 1);
-    const requiredPointsOnNextGradeNormalized = requiredTotalPointsForGoal - currentTotalPoints;
-    const requiredGrade = (requiredPointsOnNextGradeNormalized / 20) * plannedGradeMax;
-
-    if (requiredGrade < 0) {
-        return { score: 0, status: 'achieved' };
-    }
-
-    if (requiredGrade > plannedGradeMax) {
-        // Calculate the best possible average if user gets a perfect score on the next evaluation
-        const bestPossibleTotalPoints = currentTotalPoints + 20; // 20 is the max normalized score
-        const bestPossible = bestPossibleTotalPoints / (numGrades + 1);
-        return { score: requiredGrade, status: 'impossible', bestPossible };
-    }
-
-    return { score: requiredGrade, status: 'possible' };
+  const calculateRequiredGrade = (subjectIdForNewGrade: string, plannedGradeMax: number) => {
+    return computeRequiredGrade(grades, getSubjectById(subjectIdForNewGrade), plannedGradeMax);
   };
 
   const renderRoadmapItem = (item: any) => {
@@ -265,7 +193,7 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {!onboardingComplete && (
+      {!onboardingComplete && !isReadOnly && (
         <OnboardingGuide 
           t={t} 
           onNavigate={onNavigate}
@@ -453,6 +381,18 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
       </div>
+
+      {isReadOnly && onAddSimulation && onDeleteSimulation && (
+        <ReadOnlySimulationPanel
+          subjects={subjects}
+          officialGrades={grades}
+          simulations={simulations}
+          activePeriodId={activePeriod?.id || null}
+          onAddSimulation={onAddSimulation}
+          onDeleteSimulation={onDeleteSimulation}
+          t={t}
+        />
+      )}
       
     </div>
   );

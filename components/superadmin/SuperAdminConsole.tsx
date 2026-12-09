@@ -1,0 +1,417 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  Building2,
+  FileCheck2,
+  GitBranch,
+  KeyRound,
+  LayoutDashboard,
+  LifeBuoy,
+  Menu,
+  Moon,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  Language,
+  PlatformGlobalConfig,
+  SystemAnnouncement,
+  Theme,
+} from '../../types';
+import {
+  ensureRootOwnerLock,
+  loadPlatformSnapshot,
+  PlatformSnapshot,
+  recordAuditEvent,
+  ResolvedOperatorPrivilege,
+} from '../../src/services/superAdminService';
+import { translations } from '../../translations';
+import SuperAdminDashboard from './SuperAdminDashboard';
+import SuperAdminSchoolsView from './SuperAdminSchoolsView';
+import SuperAdminUsersView from './SuperAdminUsersView';
+import SuperAdminAffiliationsView from './SuperAdminAffiliationsView';
+import SuperAdminRolesView from './SuperAdminRolesView';
+import SuperAdminConfigView from './SuperAdminConfigView';
+import SuperAdminSupportView from './SuperAdminSupportView';
+import SuperAdminAuditView from './SuperAdminAuditView';
+
+export type SuperAdminSection =
+  | 'dashboard'
+  | 'schools'
+  | 'users'
+  | 'affiliations'
+  | 'roles'
+  | 'config'
+  | 'support'
+  | 'audit';
+
+interface SuperAdminConsoleProps {
+  user: User;
+  displayName: string;
+  privilege: ResolvedOperatorPrivilege;
+  language: Language;
+  theme: Theme;
+  globalConfig: PlatformGlobalConfig;
+  announcements: SystemAnnouncement[];
+  onToggleLanguage: () => void;
+  onToggleTheme: () => void;
+  onExitConsole: () => void;
+}
+
+const EMPTY_SNAPSHOT: PlatformSnapshot = {
+  accounts: [],
+  userDirectory: [],
+  schools: [],
+  families: [],
+  profiles: [],
+  familyStudentLinks: [],
+  familySchoolLinks: [],
+  invitations: [],
+  platformAdmins: [],
+  supportTickets: [],
+  supportSessions: [],
+  auditLogs: [],
+};
+
+const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
+  user,
+  displayName,
+  privilege,
+  language,
+  theme,
+  globalConfig,
+  announcements,
+  onToggleLanguage,
+  onToggleTheme,
+  onExitConsole,
+}) => {
+  const t = translations[language];
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [snapshot, setSnapshot] = useState<PlatformSnapshot>(EMPTY_SNAPSHOT);
+  const [loading, setLoading] = useState(true);
+  const loginLoggedRef = useRef(false);
+
+  const navItems = useMemo(() => {
+    const canStats =
+      privilege.role === 'root_owner' || privilege.permissions.includes('view_statistics');
+    const canSchools =
+      privilege.role === 'root_owner' ||
+      privilege.permissions.includes('view_schools') ||
+      privilege.permissions.includes('manage_schools');
+    const canUsers =
+      privilege.role === 'root_owner' ||
+      privilege.permissions.includes('view_users') ||
+      privilege.permissions.includes('manage_users');
+    const canSupport =
+      privilege.role === 'root_owner' ||
+      privilege.role === 'platform_support' ||
+      privilege.permissions.includes('manage_support');
+    const canConfig =
+      privilege.role === 'root_owner' ||
+      privilege.permissions.includes('manage_global_settings') ||
+      privilege.permissions.includes('manage_announcements');
+
+    const items: Array<{
+      id: SuperAdminSection;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      visible: boolean;
+    }> = [
+      { id: 'dashboard', label: t.superAdmin.nav.dashboard, icon: LayoutDashboard, visible: canStats },
+      { id: 'schools', label: t.superAdmin.nav.schools, icon: Building2, visible: canSchools },
+      { id: 'users', label: t.superAdmin.nav.users, icon: Users, visible: canUsers },
+      { id: 'affiliations', label: t.superAdmin.nav.affiliations, icon: GitBranch, visible: canUsers },
+      { id: 'roles', label: t.superAdmin.nav.roles, icon: KeyRound, visible: privilege.role === 'root_owner' || canUsers },
+      { id: 'config', label: t.superAdmin.nav.config, icon: Settings2, visible: canConfig },
+      { id: 'support', label: t.superAdmin.nav.support, icon: LifeBuoy, visible: canSupport },
+      { id: 'audit', label: t.superAdmin.nav.audit, icon: FileCheck2, visible: privilege.role === 'root_owner' || canStats || canSupport },
+    ];
+    return items.filter((i) => i.visible);
+  }, [privilege, t]);
+
+  const [activeSection, setActiveSection] = useState<SuperAdminSection>(() =>
+    privilege.role === 'platform_support' ? 'support' : 'dashboard'
+  );
+
+  useEffect(() => {
+    if (navItems.length > 0 && !navItems.some((item) => item.id === activeSection)) {
+      setActiveSection(navItems[0].id);
+    }
+  }, [navItems, activeSection]);
+
+  const refreshData = useCallback(async () => {
+    if (!privilege.isOperator) return;
+    setLoading(true);
+    try {
+      const data = await loadPlatformSnapshot(privilege);
+      setSnapshot(data);
+    } finally {
+      setLoading(false);
+    }
+  }, [privilege]);
+
+  useEffect(() => {
+    if (!privilege.isOperator) return;
+
+    const bootstrapAndAudit = async () => {
+      try {
+        if (privilege.role === 'root_owner' && !privilege.rootLockOwnerUid) {
+          await ensureRootOwnerLock(user);
+        }
+        if (!loginLoggedRef.current) {
+          loginLoggedRef.current = true;
+          await recordAuditEvent({
+            actorUid: user.uid,
+            actorRole: privilege.role || 'platform_admin',
+            action: 'super_admin_console_login',
+            resourceType: 'console',
+            resourceId: user.uid,
+            result: 'success',
+            details: `email=${user.email || 'unknown'}`,
+          });
+        }
+      } catch {
+        // Ignore transient audit log error if offline
+      }
+      await refreshData();
+    };
+
+    void bootstrapAndAudit();
+  }, [privilege, user, refreshData]);
+
+  if (!privilege.isOperator || !privilege.role) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-rose-500/30 bg-slate-900 p-7 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold">{t.superAdmin.accessDeniedTitle}</h1>
+          <p className="text-sm text-slate-400">{t.superAdmin.accessDeniedDesc}</p>
+          <button
+            type="button"
+            onClick={onExitConsole}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-semibold"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            {t.superAdmin.backToApp}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const currentNav = navItems.find((n) => n.id === activeSection);
+
+  return (
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Sovereign 256px Sidebar */}
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-64 shrink-0 bg-slate-900 text-slate-100 border-r border-slate-800 flex flex-col transition-transform duration-200 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold tracking-wider text-indigo-400">
+                {t.superAdmin.brandTitle}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                v{globalConfig.platformVersion}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden p-1 text-slate-400 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setMobileNavOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-800 space-y-3">
+          <div className="rounded-lg bg-slate-800/70 p-2.5 text-xs space-y-1">
+            <div className="font-semibold text-white truncate">{displayName}</div>
+            <div className="text-[11px] text-indigo-300 font-medium">
+              {t.superAdmin.roles[privilege.role]}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onExitConsole}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-700 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            {t.superAdmin.backToApp}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* 3-Zone Header */}
+        <header className="h-14 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+              <span className="font-semibold text-slate-900 dark:text-slate-100">TRIMO</span>
+              <span>/</span>
+              <span>Super Admin</span>
+              <span>/</span>
+              <span className="text-indigo-600 dark:text-indigo-400 font-semibold truncate">
+                {currentNav?.label}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{t.superAdmin.refreshBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleLanguage}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold uppercase hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              {language}
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+              aria-label="Theme"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Active View Content */}
+        <main className="flex-1 p-4 lg:p-6 overflow-y-auto">
+          {activeSection === 'dashboard' && (
+            <SuperAdminDashboard language={language} snapshot={snapshot} />
+          )}
+          {activeSection === 'schools' && (
+            <SuperAdminSchoolsView
+              language={language}
+              actorUid={user.uid}
+              privilege={privilege}
+              snapshot={snapshot}
+              globalConfig={globalConfig}
+              onRefresh={refreshData}
+            />
+          )}
+          {activeSection === 'users' && (
+            <SuperAdminUsersView
+              language={language}
+              actorUid={user.uid}
+              privilege={privilege}
+              snapshot={snapshot}
+              onRefresh={refreshData}
+            />
+          )}
+          {activeSection === 'affiliations' && (
+            <SuperAdminAffiliationsView
+              language={language}
+              actorUid={user.uid}
+              privilege={privilege}
+              snapshot={snapshot}
+              onRefresh={refreshData}
+            />
+          )}
+          {activeSection === 'roles' && (
+            <SuperAdminRolesView
+              language={language}
+              actorUid={user.uid}
+              privilege={privilege}
+              snapshot={snapshot}
+              onRefresh={refreshData}
+            />
+          )}
+          {activeSection === 'config' && (
+            <SuperAdminConfigView
+              language={language}
+              actorUid={user.uid}
+              privilege={privilege}
+              globalConfig={globalConfig}
+              announcements={announcements}
+            />
+          )}
+          {activeSection === 'support' && (
+            <SuperAdminSupportView
+              language={language}
+              actorUid={user.uid}
+              actorName={displayName}
+              privilege={privilege}
+              snapshot={snapshot}
+              onRefresh={refreshData}
+            />
+          )}
+          {activeSection === 'audit' && (
+            <SuperAdminAuditView language={language} snapshot={snapshot} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default SuperAdminConsole;

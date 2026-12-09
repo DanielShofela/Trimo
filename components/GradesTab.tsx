@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Grade, Subject, EvaluationType } from '../types';
+import { Grade, Subject, EvaluationType, Simulation } from '../types';
 import { Plus, Edit, Trash2, Info, TrendingUp, TrendingDown, PieChart, BarChart2, FileText, Home, Lightbulb, Layers, Mic, Presentation as PresentationIcon, Target, Check, X, AlertTriangle, CheckCircle } from 'lucide-react';
 import { translations } from '../translations';
 import ConfirmationModal from './ConfirmationModal';
 import { availableIcons, IconName } from './IconPicker';
+import ReadOnlySimulationPanel from './ReadOnlySimulationPanel';
 
 
 type Translation = typeof translations.fr;
@@ -16,6 +17,10 @@ interface GradesTabProps {
   deleteGrade: (gradeId: string) => void;
   activePeriodId: string | null;
   periodGoal: number;
+  isReadOnly?: boolean;
+  simulations?: Simulation[];
+  onAddSimulation?: (sim: { subjectId: string; periodId: string; name: string; maxGrade: number; type: EvaluationType }) => Promise<void>;
+  onDeleteSimulation?: (simId: string) => Promise<void>;
   t: Translation;
 }
 
@@ -40,7 +45,7 @@ const initialFormState = {
   bonus: '' as number | string,
 };
 
-const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updateGrade, deleteGrade, activePeriodId, periodGoal, t }) => {
+const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updateGrade, deleteGrade, activePeriodId, periodGoal, isReadOnly = false, simulations = [], onAddSimulation, onDeleteSimulation, t }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingGrade, setEditingGrade] = useState<Grade | null>(null);
   const [formData, setFormData] = useState(initialFormState);
@@ -52,6 +57,7 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
   
   const [inlineEditingGradeId, setInlineEditingGradeId] = useState<string | null>(null);
   const [inlineGradeValue, setInlineGradeValue] = useState('');
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   useEffect(() => {
     if ((editingGrade || isFormOpen) && formRef.current) {
@@ -300,13 +306,16 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
   };
 
   const handleStartInlineEdit = (grade: Grade) => {
+    if (isReadOnly) return;
     setInlineEditingGradeId(grade.id);
     setInlineGradeValue('');
+    setInlineError(null);
   };
 
   const handleCancelInlineEdit = () => {
     setInlineEditingGradeId(null);
     setInlineGradeValue('');
+    setInlineError(null);
   };
 
   const handleSaveInlineEdit = (grade: Grade) => {
@@ -315,7 +324,7 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
       updateGrade({ ...grade, grade: gradeNum });
       handleCancelInlineEdit();
     } else {
-      alert(`${t.gradeExceedsMaxGradeError} (0 - ${grade.maxGrade})`);
+      setInlineError(`${t.gradeExceedsMaxGradeError} (0 - ${grade.maxGrade})`);
     }
   };
   
@@ -395,7 +404,12 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
                     text = bestPossible ? `${t.maxPossible}: ${bestPossible.toFixed(2)}/20` : t.goalImpossible;
                     icon = <AlertTriangle size={14} />;
                 }
-                gradeDisplay = (
+                gradeDisplay = isReadOnly ? (
+                  <span className={`px-3 py-1 text-sm font-bold rounded-full inline-flex items-center gap-2 ${colorClass}`}>
+                    {icon}
+                    <span>{text}</span>
+                  </span>
+                ) : (
                   <button onClick={() => handleStartInlineEdit(grade)} className={`px-3 py-1 text-sm font-bold rounded-full inline-flex items-center gap-2 transition-transform hover:scale-105 ${colorClass}`}>
                     {icon}
                     <span>{text}</span>
@@ -437,8 +451,12 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
                   </div>
                   <div className="hidden md:block md:col-span-2 text-sm text-slate-500 dark:text-slate-400">{new Date(grade.date).toLocaleDateString()}</div>
                   <div className="hidden sm:flex sm:col-span-2 justify-end items-center">
-                      <button onClick={() => handleEdit(grade)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editGradeTitle} - ${subject?.name}`}><Edit size={18} /></button>
-                      <button onClick={() => handleDeleteRequest(grade.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deleteGradeAction} - ${subject?.name}`}><Trash2 size={18} /></button>
+                      {!isReadOnly && (
+                        <>
+                          <button onClick={() => handleEdit(grade)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editGradeTitle} - ${subject?.name}`}><Edit size={18} /></button>
+                          <button onClick={() => handleDeleteRequest(grade.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deleteGradeAction} - ${subject?.name}`}><Trash2 size={18} /></button>
+                        </>
+                      )}
                   </div>
 
                   {/* --- Mobile View --- */}
@@ -459,10 +477,12 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
                             <span>•</span>
                             <span>{new Date(grade.date).toLocaleDateString()}</span>
                         </div>
-                        <div className="flex items-center -my-2">
-                            <button onClick={() => handleEdit(grade)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editGradeTitle} - ${subject?.name}`}><Edit size={18} /></button>
-                            <button onClick={() => handleDeleteRequest(grade.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deleteGradeAction} - ${subject?.name}`}><Trash2 size={18} /></button>
-                        </div>
+                        {!isReadOnly && (
+                          <div className="flex items-center -my-2">
+                              <button onClick={() => handleEdit(grade)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editGradeTitle} - ${subject?.name}`}><Edit size={18} /></button>
+                              <button onClick={() => handleDeleteRequest(grade.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deleteGradeAction} - ${subject?.name}`}><Trash2 size={18} /></button>
+                          </div>
+                        )}
                     </div>
                   </div>
 
@@ -484,7 +504,7 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
     <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-xl shadow-md">
       <div className="flex flex-wrap gap-4 justify-between items-center mb-6">
         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t.myGrades}</h2>
-        {!isFormOpen && subjects.length > 0 && activePeriodId && (
+        {!isReadOnly && !isFormOpen && subjects.length > 0 && activePeriodId && (
           <div className="flex gap-2">
             <button onClick={() => openForm(true)} className="flex items-center gap-2 bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-blue-600 transition-colors">
               <Target size={18} />
@@ -498,7 +518,13 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
         )}
       </div>
 
-      {isFormOpen && (
+      {inlineError && (
+        <p className="mb-4 text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 p-2 rounded-md">
+          {inlineError}
+        </p>
+      )}
+
+      {!isReadOnly && isFormOpen && (
         <form ref={formRef} onSubmit={handleSubmit} noValidate className="mb-6 p-4 border dark:border-slate-700 rounded-lg space-y-4 bg-slate-50 dark:bg-slate-800/50">
           <h3 className="font-semibold text-lg">{editingGrade ? t.editGradeTitle : (isPlanning ? t.newPlannedEvaluation : t.newGradeTitle)}</h3>
           <div className="grid grid-cols-6 gap-4">
@@ -607,6 +633,20 @@ const GradesTab: React.FC<GradesTabProps> = ({ grades, subjects, addGrade, updat
       )}
 
       {renderContent()}
+
+      {isReadOnly && onAddSimulation && onDeleteSimulation && (
+        <div className="mt-8">
+          <ReadOnlySimulationPanel
+            subjects={subjects}
+            officialGrades={grades}
+            simulations={simulations}
+            activePeriodId={activePeriodId}
+            onAddSimulation={onAddSimulation}
+            onDeleteSimulation={onDeleteSimulation}
+            t={t}
+          />
+        </div>
+      )}
 
       <ConfirmationModal
         isOpen={isDeleteModalOpen}

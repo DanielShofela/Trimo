@@ -13,6 +13,7 @@ interface SubjectsTabProps {
   addSubject: (subject: Omit<Subject, 'id'>) => void;
   updateSubject: (subject: Subject) => void;
   deleteSubject: (subjectId: string) => void;
+  isReadOnly?: boolean;
   t: Translation;
 }
 
@@ -59,13 +60,14 @@ const initialFormState = {
   icon: 'Book' as IconName,
 };
 
-const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject, updateSubject, deleteSubject, t }) => {
+const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject, updateSubject, deleteSubject, isReadOnly = false, t }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [formData, setFormData] = useState(initialFormState);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [subjectToDelete, setSubjectToDelete] = useState<string | null>(null);
   const [isIconManuallySet, setIsIconManuallySet] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (editingSubject) {
@@ -107,12 +109,13 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.name.trim() === '') return;
+    if (isReadOnly || formData.name.trim() === '') return;
 
     if (formData.goal < 0 || formData.goal > 20) {
-      alert(t.goalValidationError);
+      setFormError(t.goalValidationError);
       return;
     }
+    setFormError(null);
 
     if (editingSubject) {
       updateSubject({ ...editingSubject, ...formData });
@@ -188,7 +191,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
     <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-xl shadow-md">
       <div className="flex justify-between items-center mb-6">
         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t.mySubjects}</h2>
-        {!isFormOpen && (
+        {!isReadOnly && !isFormOpen && (
           <button onClick={openForm} className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition-colors">
             <Plus size={18} />
             {t.add}
@@ -196,7 +199,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
         )}
       </div>
 
-      {isFormOpen && (
+      {!isReadOnly && isFormOpen && (
         <form onSubmit={handleSubmit} className="mb-6 p-4 border dark:border-slate-700 rounded-lg space-y-4 bg-slate-50 dark:bg-slate-800/50">
           <h3 className="font-semibold text-lg">{editingSubject ? t.editSubjectTitle : t.newSubjectTitle}</h3>
           <div className="space-y-4">
@@ -220,6 +223,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
             </div>
             <IconPicker value={formData.icon} onChange={handleIconChange} t={t} />
           </div>
+          {formError && <p className="text-xs text-red-600 dark:text-red-400">{formError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={closeForm} className="bg-slate-300 dark:bg-slate-600 text-slate-800 dark:text-slate-100 px-4 py-2 rounded-lg hover:bg-slate-400 dark:hover:bg-slate-500 transition-colors">{t.cancel}</button>
             <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors">{editingSubject ? t.save : t.add}</button>
@@ -266,8 +270,12 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
                       )}
                     </div>
                     <div className="hidden sm:flex col-span-2 justify-end items-center">
-                      <button onClick={() => handleEdit(subject)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editSubjectTitle} ${subject.name}`}><Edit size={18} /></button>
-                      <button onClick={() => handleDeleteRequest(subject.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deleteSubjectAction} ${subject.name}`}><Trash2 size={18} /></button>
+                      {!isReadOnly && (
+                        <>
+                          <button onClick={() => handleEdit(subject)} className="p-2 text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300" aria-label={`${t.editSubjectTitle} ${subject.name}`}><Edit size={18} /></button>
+                          <button onClick={() => handleDeleteRequest(subject.id)} className="p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" aria-label={`${t.deleteSubjectAction} ${subject.name}`}><Trash2 size={18} /></button>
+                        </>
+                      )}
                     </div>
 
                     {/* --- Mobile View --- */}
@@ -295,10 +303,12 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({ subjects, grades, addSubject,
                             <GoalIcon size={14} className={goalColorClass} title={goalTitle} />
                           </span>
                         </div>
-                        <div className="flex items-center -my-2">
-                          <button onClick={() => handleEdit(subject)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editSubjectTitle} ${subject.name}`}><Edit size={18} /></button>
-                          <button onClick={() => handleDeleteRequest(subject.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deleteSubjectAction} ${subject.name}`}><Trash2 size={18} /></button>
-                        </div>
+                        {!isReadOnly && (
+                          <div className="flex items-center -my-2">
+                            <button onClick={() => handleEdit(subject)} className="p-2 text-blue-500 hover:text-blue-700" aria-label={`${t.editSubjectTitle} ${subject.name}`}><Edit size={18} /></button>
+                            <button onClick={() => handleDeleteRequest(subject.id)} className="p-2 text-red-500 hover:text-red-700" aria-label={`${t.deleteSubjectAction} ${subject.name}`}><Trash2 size={18} /></button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
